@@ -102,11 +102,56 @@ export function aviso(msg, tipo = 'ok') {
   toastTimer = setTimeout(() => { t.className = 'toast ' + tipo; }, 3200);
 }
 
+// ---------------------------------------------------------------------
+// Janelas por cima da página e o botão "voltar" do navegador/celular.
+// Cada janela aberta ganha uma entrada no histórico: o "voltar" fecha a janela
+// (em vez de trocar a página por baixo e deixá-la flutuando por cima).
+// janela(desmontar, resolver, cancelado) devolve fechar(v, imediato):
+//   desmontar() tira a janela da tela · resolver(v) avisa quem abriu · cancelado = valor do "voltar"
+//   imediato: avisa já (ex.: abrir o seletor de arquivos, que exige o toque ainda "fresco")
+// ---------------------------------------------------------------------
+const janelas = [];
+let aposVoltar = null; // fechamento pelo app esperando o history.back() terminar
+function idJanela() { return history.state && history.state.janela; }
+export function janela(desmontar, resolver = () => {}, cancelado = null) {
+  const j = { id: Math.random().toString(36).slice(2), desmontar, resolver, cancelado, fechada: false };
+  history.pushState({ ...(history.state || {}), janela: j.id }, '');
+  janelas.push(j);
+  return (v, imediato = false) => {
+    if (j.fechada) return;
+    j.fechada = true;
+    desmontar();
+    const k = janelas.indexOf(j); if (k >= 0) janelas.splice(k, 1);
+    if (idJanela() !== j.id) return resolver(v);
+    if (imediato) { history.back(); return resolver(v); }
+    // tira a entrada do histórico antes de avisar quem abriu (que pode navegar em seguida)
+    let feito = false;
+    const fim = () => { if (feito) return; feito = true; aposVoltar = null; resolver(v); };
+    aposVoltar = fim;
+    history.back();
+    setTimeout(fim, 600); // garantia, caso o navegador não avise
+  };
+}
+function fecharJanelasAte(id) {
+  while (janelas.length && janelas[janelas.length - 1].id !== id) {
+    const j = janelas.pop();
+    j.fechada = true; j.desmontar(); j.resolver(j.cancelado);
+  }
+}
+window.addEventListener('popstate', () => {
+  if (aposVoltar) return aposVoltar();
+  // "voltar" com janela aberta: fecha as que ficaram acima da entrada atual
+  const atual = idJanela();
+  fecharJanelasAte(janelas.some((j) => j.id === atual) ? atual : undefined);
+});
+// mudou de página com janela aberta: fecha todas
+window.addEventListener('hashchange', () => fecharJanelasAte(undefined));
+
 // Janela de confirmação no estilo do app (substitui o confirm() do navegador)
 export function confirmar(msg, textoSim = 'Confirmar') {
   return new Promise((ok) => {
     const anterior = document.activeElement;
-    const fechar = (v) => { fundo.remove(); document.removeEventListener('keydown', tecla); if (anterior && anterior.focus) anterior.focus(); ok(v); };
+    const fechar = janela(() => { fundo.remove(); document.removeEventListener('keydown', tecla); if (anterior && anterior.focus) anterior.focus(); }, ok, false);
     const tecla = (e) => { if (e.key === 'Escape') fechar(false); };
     const sim = h('button', { class: 'btn', onclick: () => fechar(true) }, textoSim);
     const fundo = h('div', { class: 'cron-fundo', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Confirmação',
@@ -261,7 +306,7 @@ export function miniaturaVideo(url, aoAbrir) {
 export function escolherExercicio({ titulo, subtitulo = 'Escolha um exercício ou procure pelo nome', opcoes, inicial = '' }) {
   return new Promise((ok) => {
     const anterior = document.activeElement;
-    const fechar = (v) => { fundo.remove(); document.removeEventListener('keydown', tecla); if (anterior && anterior.focus) anterior.focus(); ok(v); };
+    const fechar = janela(() => { fundo.remove(); document.removeEventListener('keydown', tecla); if (anterior && anterior.focus) anterior.focus(); }, ok, null);
     const tecla = (e) => { if (e.key === 'Escape') fechar(null); };
     const busca = h('input', { type: 'search', value: inicial, placeholder: 'Procurar exercício', 'aria-label': 'Procurar exercício', autocomplete: 'off' });
     const lista = h('div', { class: 'escolha-lista' });
@@ -299,7 +344,7 @@ export function escolherExercicio({ titulo, subtitulo = 'Escolha um exercício o
 export function formulario({ titulo, corpo, textoOk = 'Salvar', validar, salvar }) {
   return new Promise((ok) => {
     const anterior = document.activeElement;
-    const fechar = (v) => { fundo.remove(); document.removeEventListener('keydown', tecla); if (anterior && anterior.focus) anterior.focus(); ok(v); };
+    const fechar = janela(() => { fundo.remove(); document.removeEventListener('keydown', tecla); if (anterior && anterior.focus) anterior.focus(); }, ok, null);
     const tecla = (e) => { if (e.key === 'Escape') fechar(null); };
     const botao = h('button', { class: 'btn', type: 'submit' }, textoOk);
     const form = h('form', { class: 'cartao dialogo form-dialogo', onsubmit: async (e) => {
@@ -446,12 +491,12 @@ export function ampliarFoto(lista, i = 0) {
     cont.textContent = lista.length > 1 ? `${i + 1} / ${lista.length}` : '';
     btnApagar.hidden = !lista[i].apagar;
   };
-  const fechar = () => {
+  const fechar = janela(() => {
     fundo.classList.remove('aberto');
     document.removeEventListener('keydown', tecla);
     setTimeout(() => fundo.remove(), 180);
     if (anterior && anterior.focus) anterior.focus();
-  };
+  });
   const tecla = (e) => {
     if (document.querySelector('.zoom-fundo ~ .cron-fundo')) return; // confirmação aberta por cima
     if (e.key === 'Escape') { if (s > 1.01) { resetar(); } else fechar(); }
@@ -642,10 +687,10 @@ export function editarFoto(arquivo, titulo = 'Ajustar foto') {
       try { localStorage.setItem('kaisen-grade', grade ? '1' : '0'); } catch (e) { /* ok */ }
       atualizar();
     });
-    const fim = (v) => {
+    const fim = janela(() => {
       document.removeEventListener('keydown', tecla); window.removeEventListener('resize', atualizar);
-      fundo.remove(); URL.revokeObjectURL(url); resolver(v);
-    };
+      fundo.remove(); URL.revokeObjectURL(url);
+    }, resolver, null);
     const tecla = (e) => { if (e.key === 'Escape') fim(null); };
     const continuar = h('button', { type: 'button', class: 'btn largo', onclick: () => {
       const c = document.createElement('canvas'); c.width = 1500; c.height = 2000;
@@ -670,7 +715,7 @@ export function editarFoto(arquivo, titulo = 'Ajustar foto') {
           btnGrade),
         h('p', { class: 'ed-dica muted' }, 'Arraste a foto para enquadrar. Use o zoom (ou dois dedos) para aproximar.'),
         continuar,
-        h('button', { type: 'button', class: 'btn secundario largo', onclick: () => fim('outra') }, icone('camera', 16), ' Escolher outra foto')));
+        h('button', { type: 'button', class: 'btn secundario largo', onclick: () => fim('outra', true) }, icone('camera', 16), ' Escolher outra foto')));
 
     img.onload = () => { pronto = true; atualizar(); };
     img.onerror = () => { fim(null); aviso('Não foi possível abrir esta imagem. Tente uma foto em JPG ou PNG.', 'erro'); };
