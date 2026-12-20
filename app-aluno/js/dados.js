@@ -1,0 +1,865 @@
+// Camada de dados: Supabase (de verdade) ou demonstração (dados no próprio aparelho).
+// As telas usam apenas o objeto `dados` exportado aqui.
+
+import { somarMeses, somarDias } from './metricas.js?v=24';
+
+const CFG = window.APP_CONFIG || {};
+export const MODO_DEMO = !(CFG.supabaseUrl && CFG.supabaseAnonKey);
+
+const novoId = () =>
+  (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Math.random().toString(36).slice(2) + Date.now().toString(36));
+const agora = () => new Date().toISOString();
+
+export function hojeISO(d = new Date()) {
+  const x = new Date(d);
+  x.setMinutes(x.getMinutes() - x.getTimezoneOffset());
+  return x.toISOString().slice(0, 10);
+}
+
+// Reduz a foto antes de enviar (economiza o espaço grátis)
+export async function reduzirFoto(arquivo, maxLado = 1400, qualidade = 0.82) {
+  const url = URL.createObjectURL(arquivo);
+  try {
+    const img = await new Promise((ok, erro) => {
+      const i = new Image();
+      i.onload = () => ok(i);
+      i.onerror = () => erro(new Error('Não foi possível ler esta imagem. Tente uma foto em JPG ou PNG.'));
+      i.src = url;
+    });
+    const escala = Math.min(1, maxLado / Math.max(img.width, img.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.width * escala);
+    c.height = Math.round(img.height * escala);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise((ok) => c.toBlob(ok, 'image/jpeg', qualidade));
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+const blobParaDataUrl = (blob) => new Promise((ok) => {
+  const r = new FileReader();
+  r.onload = () => ok(r.result);
+  r.readAsDataURL(blob);
+});
+
+const ordenarItens = (t) => ({ ...t, itens: (t.itens || []).slice().sort((a, b) => a.ordem - b.ordem) });
+
+export function traduzirErro(e) {
+  const msg = (e && e.message) || String(e || '');
+  if (/Invalid login credentials/i.test(msg)) return 'E-mail ou senha incorretos.';
+  if (/Email not confirmed/i.test(msg)) return 'Esta conta ainda não foi confirmada. Fale com a sua treinadora.';
+  if (/(PGRST20[25])|relation .*(alunos|pagamentos|gestao_config).* does not exist|Could not find the (table|function)/i.test(`${(e && e.code) || ''} ${msg}`)) return 'A gestão de alunos ainda não foi ativada no banco de dados.';
+  if (/Token has expired|otp_expired|invalid.*token/i.test(msg)) return 'Este link já foi usado ou venceu. Peça um novo para a sua treinadora ou use "Esqueci minha senha".';
+  if (/rate limit|too many/i.test(msg)) return 'Muitas tentativas. Espere alguns minutos e tente de novo.';
+  if (/Password should be at least/i.test(msg)) return 'A senha precisa ter pelo menos 6 caracteres.';
+  if (/same password|should be different/i.test(msg)) return 'A nova senha precisa ser diferente da anterior.';
+  if (/Failed to fetch|NetworkError|Load failed/i.test(msg)) return 'Sem conexão com a internet. Verifique e tente de novo.';
+  if (/row-level security|permission denied/i.test(msg)) return 'Você não tem permissão para fazer isso.';
+  if (/duplicate key.*checkins/i.test(msg)) return 'Você já fez check-in neste dia.';
+  if (/duplicate key.*videos/i.test(msg)) return 'Já existe um vídeo com esse nome na biblioteca.';
+  if (/duplicate key.*exercicios/i.test(msg)) return 'Já existe um exercício com esse nome na sua base.';
+  if (/exceeded the maximum allowed size|Payload too large|413/i.test(msg)) return 'O vídeo é grande demais (máximo de 50 MB). Grave mais curto ou em qualidade menor.';
+  if (/payload too large|exceeded the maximum/i.test(msg)) return 'A foto é grande demais. Tente outra.';
+  return msg && msg.length < 140 ? msg : 'Não foi possível concluir. Tente de novo em instantes.';
+}
+
+// Só os campos que a tela mandou (undefined = não mexe); texto vazio vira nulo
+function camposFicha(f) {
+  const ok = {};
+  ['nome', 'modalidade', 'telefone', 'email', 'nascimento', 'objetivo', 'canal', 'indicado_por', 'vezes_semana', 'minutos', 'plano', 'valor',
+    'proximo_vencimento', 'ultimo_reajuste', 'inicio', 'saida', 'motivo_saida', 'reconquista', 'ultimo_contato', 'historico', 'observacoes']
+    .forEach((k) => { if (f[k] !== undefined) ok[k] = f[k] === '' ? null : f[k]; });
+  return ok;
+}
+
+// =====================================================================
+// MODO DEMONSTRAÇÃO
+// =====================================================================
+function criarDemo() {
+  const CHAVE = 'kaisen-demo-v2';
+  let memoria = null;
+  const ouvintes = new Set();
+
+  function semente() {
+    const tId = 'demo-treinadora', aId = 'demo-aluno', a2 = 'demo-aluno-2';
+    const rot = { id: novoId(), aluno_id: aId, nome: 'Adaptação', inicio: hojeISO(), fim: null, objetivo: 'Hipertrofia', nivel: 'Iniciante', arquivada: false, excluida_em: null, created_at: agora() };
+    const tA = { id: novoId(), rotina_id: rot.id, aluno_id: aId, nome: 'Treino A – Inferiores', observacoes: 'Aquecer 5 min na bike antes.', ordem: 0, arquivado: false, created_at: agora(), updated_at: agora() };
+    const tB = { id: novoId(), rotina_id: rot.id, aluno_id: aId, nome: 'Treino B – Superiores', observacoes: '', ordem: 1, arquivado: false, created_at: agora(), updated_at: agora() };
+    const item = (treino, ordem, exercicio, series, repeticoes, carga, descanso, observacao = '', video_url = '') =>
+      ({ id: novoId(), treino_id: treino.id, exercicio, video_url, series, repeticoes, carga, descanso, observacao, ordem });
+    const hoje = new Date();
+    const dia = (n) => { const d = new Date(hoje); d.setDate(d.getDate() - n); return hojeISO(d); };
+    return {
+      sessao: null,
+      contas: { 'treinadora@demo.com': tId, 'aluno@demo.com': aId },
+      profiles: [
+        { id: tId, email: 'treinadora@demo.com', nome: 'Flávia Mayumi', nome_social: null, pronomes: 'ela/dela', papel: 'treinadora', created_at: agora() },
+        { id: aId, email: 'aluno@demo.com', nome: 'Alex Souza', nome_social: 'Alex', pronomes: 'elu/delu', papel: 'aluno', created_at: agora() },
+        { id: a2, email: 'rafa@demo.com', nome: '', nome_social: null, pronomes: null, papel: 'aluno', created_at: agora() }
+      ],
+      anamneses: [],
+      rotinas: [rot],
+      treinos: [tA, tB],
+      treino_itens: [
+        item(tA, 0, 'Agachamento livre', '4', '10-12', '20 kg', '90', 'Desça até a coxa ficar paralela ao chão'),
+        item(tA, 1, 'Elevação pélvica', '3', '12', '30 kg', '60', 'Pausa de 1 s no topo'),
+        item(tA, 2, 'Prancha', '3', '30 s', '', '45'),
+        item(tB, 0, 'Supino reto com halteres', '4', '8-10', '12 kg', '90'),
+        item(tB, 1, 'Remada curvada', '4', '10', '25 kg', '90'),
+        item(tB, 2, 'Desenvolvimento com halteres', '3', '12', '8 kg', '60')
+      ],
+      checkins: [
+        { id: novoId(), aluno_id: aId, dia: dia(1), treino_id: tB.id, treino_nome: tB.nome, nota: 'Ombro um pouco cansado', created_at: agora() },
+        { id: novoId(), aluno_id: aId, dia: dia(2), treino_id: tA.id, treino_nome: tA.nome, nota: '', created_at: agora() },
+        { id: novoId(), aluno_id: aId, dia: dia(4), treino_id: tB.id, treino_nome: tB.nome, nota: '', created_at: agora() }
+      ],
+      fotos: [],
+      arquivos: {}
+    };
+  }
+
+  // Alunos fictícios para testar a gestão (só no modo demonstração)
+  function semearGestao(d) {
+    if (d.fichas) return d;
+    const hoje = hojeISO();
+    const L = (nome, modalidade, entrou, plano, valor, vezes, objetivo, canal, extra = {}) => ({
+      id: novoId(), perfil_id: null, nome, modalidade, telefone: '(11) 90000-0000', email: null, nascimento: null, objetivo, canal, indicado_por: null,
+      vezes_semana: vezes, minutos: modalidade === 'presencial' ? 60 : null, plano, valor, proximo_vencimento: null, ultimo_reajuste: null, dupla_pagante: null,
+      inicio: somarMeses(hoje, -entrou), saida: null, motivo_saida: null, reconquista: null, ultimo_contato: null, historico: [], observacoes: null, created_at: agora(), ...extra });
+    const fora = (meses, motivo, reconquista = 'A contatar') => ({ saida: somarMeses(hoje, -meses), motivo_saida: motivo, reconquista });
+    const f = [
+      L('Alex Souza', 'online', 5, 'trimestral', 1440, 4, 'Hipertrofia', 'Instagram', { perfil_id: 'demo-aluno', email: 'aluno@demo.com' }),
+      L('Rafa Dias', 'online', 2, 'bimestral', 1060, 3, 'Emagrecimento', 'Site', { perfil_id: 'demo-aluno-2', email: 'rafa@demo.com' }),
+      L('Ana Exemplo', 'presencial', 26, 'mensal', 1100, 3, 'Emagrecimento', 'Indicação'),
+      L('Bruno Exemplo', 'presencial', 11, 'mensal', 900, 2, 'Força', 'Instagram', { nascimento: '1990' + somarDias(hoje, 2).slice(4) }),
+      L('Carla Exemplo', 'presencial', 14, 'mensal', 1500, 3, 'Saúde e mobilidade', 'Indicação'),
+      L('Dani Exemplo', 'presencial', 14, 'mensal', null, 3, 'Saúde e mobilidade', 'Indicação'),
+      L('Elisa Exemplo', 'presencial', 8, 'mensal', 1800, 4, 'Performance esportiva', 'Google'),
+      L('Felipe Exemplo', 'online', 10, 'semestral', 2550, 5, 'Hipertrofia', 'Instagram'),
+      L('Gabi Exemplo', 'online', 1, 'trimestral', 1440, 4, 'Emagrecimento', 'Instagram'),
+      L('Hugo Exemplo', 'presencial', 20, 'mensal', 800, 2, 'Emagrecimento', 'Instagram', fora(9, 'Preço')),
+      L('Iara Exemplo', 'online', 16, 'trimestral', 1440, 3, 'Hipertrofia', 'Instagram', fora(10, 'Perdeu a motivação')),
+      L('João Exemplo', 'presencial', 22, 'mensal', 1000, 3, 'Força', 'Academia', fora(4, 'Conflito de horário')),
+      L('Kátia Exemplo', 'online', 9, 'bimestral', 1060, 3, 'Emagrecimento', 'Google', fora(5, 'Preço')),
+      L('Léo Exemplo', 'presencial', 13, 'mensal', 900, 2, 'Reabilitação', 'Profissional de saúde', fora(1, 'Atingiu o objetivo')),
+      L('Mari Exemplo', 'online', 7, 'trimestral', 1440, 4, 'Hipertrofia', 'Instagram', fora(1, 'Motivos financeiros'))
+    ];
+    f[5].dupla_pagante = f[4].id;
+    const passo = { mensal: 1, bimestral: 2, trimestral: 3, semestral: 6 };
+    d.pagamentos = [];
+    f.forEach((a, i) => {
+      if (!a.valor) return;
+      const fim = a.saida || hoje; let n = 0;
+      while (somarMeses(a.inicio, n) <= fim && !(i === 3 && somarMeses(a.inicio, n + 1) > fim)) {
+        d.pagamentos.push({ id: novoId(), aluno_id: a.id, dia: somarMeses(a.inicio, n), valor: a.valor, forma: i % 3 ? 'Pix' : 'Cartão', observacao: null, vencimento_anterior: null, vencimento_novo: null, created_at: agora() });
+        n += passo[a.plano];
+      }
+      a.proximo_vencimento = somarMeses(a.inicio, n);
+    });
+    f[3].proximo_vencimento = somarDias(hoje, -6); f[6].proximo_vencimento = somarDias(hoje, 3);
+    d.fichas = f; d.gestao_config = { meta_receita: 8000, meta_hora: 100 };
+    return d;
+  }
+
+  function ler() {
+    if (memoria) return JSON.parse(memoria);
+    try {
+      const s = localStorage.getItem(CHAVE);
+      if (s) return semearGestao(JSON.parse(s));
+    } catch { /* sem armazenamento */ }
+    const d = semearGestao(semente());
+    gravar(d);
+    return d;
+  }
+  function gravar(d) {
+    const txt = JSON.stringify(d);
+    try { localStorage.setItem(CHAVE, txt); memoria = null; }
+    catch (e) {
+      if (e && e.name === 'QuotaExceededError') throw new Error('O espaço do modo demonstração acabou. Apague algumas fotos.');
+      memoria = txt;
+    }
+  }
+  const eu = (d) => d.profiles.find((p) => p.id === d.sessao);
+  const exigirTreinadora = (d) => { if (!eu(d) || eu(d).papel !== 'treinadora') throw new Error('Apenas a treinadora pode fazer isso.'); };
+  const podeVer = (d, alunoId) => eu(d) && (eu(d).papel === 'treinadora' || eu(d).id === alunoId);
+  const montar = (d, t) => ordenarItens({ ...t, itens: d.treino_itens.filter((i) => i.treino_id === t.id), rotina: (d.rotinas || []).find((r) => r.id === t.rotina_id) || null });
+
+  return {
+    modo: 'demo',
+    async iniciar() {},
+    aoMudar(cb) { ouvintes.add(cb); },
+    async usuario() { const d = ler(); return d.sessao ? { id: d.sessao } : null; },
+    async entrar(email, senha) {
+      const d = ler();
+      const id = d.contas[email.trim().toLowerCase()];
+      if (!id || senha !== 'demo123') throw new Error('Invalid login credentials');
+      d.sessao = id; gravar(d);
+    },
+    async sair() { const d = ler(); d.sessao = null; gravar(d); ouvintes.forEach((cb) => cb('SIGNED_OUT')); },
+    async recuperar() {},
+    async novaSenha() {},
+
+    async meuPerfil() { const d = ler(); return d.sessao ? { ...eu(d) } : null; },
+    async salvarInscricaoPush() { throw new Error('Notificações não funcionam no modo demonstração.'); },
+    async tokenAcesso() { return ''; },
+    async perfil(id) { const d = ler(); return podeVer(d, id) ? d.profiles.find((p) => p.id === id) || null : null; },
+    async atualizarPerfil(id, campos) {
+      const d = ler();
+      if (!podeVer(d, id)) throw new Error('Você não tem permissão para fazer isso.');
+      const p = d.profiles.find((x) => x.id === id);
+      ['nome', 'nome_social', 'pronomes'].forEach((k) => { if (k in campos) p[k] = campos[k] || (k === 'nome' ? '' : null); });
+      gravar(d);
+    },
+    async listarAlunos() {
+      const d = ler(); exigirTreinadora(d);
+      return d.profiles.filter((p) => p.papel === 'aluno');
+    },
+    // ---------- gestão de alunos ----------
+    async listarFichas() { const d = ler(); exigirTreinadora(d); gravar(d); return d.fichas.map((a) => ({ ...a })); },
+    async salvarFicha(f) {
+      const d = ler(); exigirTreinadora(d);
+      const campos = camposFicha(f);
+      let a = f.id && d.fichas.find((x) => x.id === f.id);
+      if (a) Object.assign(a, campos);
+      else d.fichas.push(a = { id: novoId(), perfil_id: f.perfil_id || null, dupla_pagante: null, inicio: hojeISO(), historico: [], saida: null, motivo_saida: null, reconquista: null, ultimo_contato: null, created_at: agora(), ...campos });
+      gravar(d); return { ...a };
+    },
+    async definirDupla(id, parceiro, pagante) {
+      const d = ler(); exigirTreinadora(d);
+      const dois = [id, parceiro].filter(Boolean);
+      d.fichas.forEach((a) => { if (dois.includes(a.id) || dois.includes(a.dupla_pagante)) a.dupla_pagante = null; });
+      if (parceiro) d.fichas.find((a) => a.id === (pagante === id ? parceiro : id)).dupla_pagante = pagante;
+      gravar(d);
+    },
+    async excluirFicha(id) {
+      const d = ler(); exigirTreinadora(d);
+      d.fichas = d.fichas.filter((a) => a.id !== id); d.pagamentos = d.pagamentos.filter((p) => p.aluno_id !== id);
+      d.fichas.forEach((a) => { if (a.dupla_pagante === id) a.dupla_pagante = null; }); gravar(d);
+    },
+    async listarPagamentos(alunoId) {
+      const d = ler(); exigirTreinadora(d);
+      return d.pagamentos.filter((p) => !alunoId || p.aluno_id === alunoId).sort((a, b) => b.dia.localeCompare(a.dia));
+    },
+    async registrarPagamento({ aluno_id, dia, valor, forma, observacao, proximo }) {
+      const d = ler(); exigirTreinadora(d);
+      const a = d.fichas.find((x) => x.id === aluno_id);
+      d.pagamentos.push({ id: novoId(), aluno_id, dia, valor, forma, observacao: observacao || null, vencimento_anterior: a.proximo_vencimento, vencimento_novo: proximo, created_at: agora() });
+      a.proximo_vencimento = proximo; gravar(d);
+    },
+    async excluirPagamento(id) {
+      const d = ler(); exigirTreinadora(d);
+      const p = d.pagamentos.find((x) => x.id === id); if (!p) return;
+      const a = d.fichas.find((x) => x.id === p.aluno_id);
+      if (a.proximo_vencimento === p.vencimento_novo) a.proximo_vencimento = p.vencimento_anterior;
+      d.pagamentos = d.pagamentos.filter((x) => x !== p); gravar(d);
+    },
+    async obterMetas() { const d = ler(); exigirTreinadora(d); return { ...d.gestao_config }; },
+    async salvarMetas(m) { const d = ler(); exigirTreinadora(d); Object.assign(d.gestao_config, m); gravar(d); },
+    async checkinsDesde(dia) { const d = ler(); exigirTreinadora(d); return d.checkins.filter((c) => c.dia >= dia).map(({ aluno_id, dia: x }) => ({ aluno_id, dia: x })); },
+    async criarAcesso() { throw new Error('No modo demonstração não dá para criar acessos de verdade.'); },
+    async entrarComConvite() { throw new Error('Convites não funcionam no modo demonstração.'); },
+    async resumoAlunos() {
+      const d = ler(); exigirTreinadora(d);
+      const r = {};
+      d.profiles.filter((p) => p.papel === 'aluno').forEach((p) => {
+        const cks = d.checkins.filter((c) => c.aluno_id === p.id).map((c) => c.dia).sort();
+        r[p.id] = { ultimoCheckin: cks[cks.length - 1] || null, temAnamnese: d.anamneses.some((a) => a.aluno_id === p.id) };
+      });
+      return r;
+    },
+
+    async obterAnamnese(alunoId) { const d = ler(); return podeVer(d, alunoId) ? d.anamneses.find((a) => a.aluno_id === alunoId) || null : null; },
+    async salvarAnamnese(alunoId, respostas, consentimento) {
+      const d = ler();
+      if (!podeVer(d, alunoId)) throw new Error('Você não tem permissão para fazer isso.');
+      const reg = { aluno_id: alunoId, respostas, consentimento, updated_at: agora() };
+      const i = d.anamneses.findIndex((a) => a.aluno_id === alunoId);
+      if (i >= 0) d.anamneses[i] = reg; else d.anamneses.push(reg);
+      gravar(d);
+    },
+
+    async listarTreinos(alunoId) {
+      const d = ler();
+      return d.treinos.filter((t) => t.aluno_id === alunoId && podeVer(d, alunoId))
+        .sort((a, b) => a.ordem - b.ordem || a.created_at.localeCompare(b.created_at))
+        .map((t) => montar(d, t));
+    },
+    async obterTreino(id) {
+      const d = ler();
+      const t = d.treinos.find((x) => x.id === id);
+      return t && podeVer(d, t.aluno_id) ? montar(d, t) : null;
+    },
+    async salvarTreino(treino, itens) {
+      const d = ler(); exigirTreinadora(d);
+      let t = treino.id && d.treinos.find((x) => x.id === treino.id);
+      if (t) Object.assign(t, { nome: treino.nome, observacoes: treino.observacoes, updated_at: agora() });
+      else {
+        t = { id: novoId(), rotina_id: treino.rotina_id || null, aluno_id: treino.aluno_id, nome: treino.nome, observacoes: treino.observacoes,
+          ordem: d.treinos.filter((x) => x.aluno_id === treino.aluno_id).length, arquivado: false, created_at: agora(), updated_at: agora() };
+        d.treinos.push(t);
+      }
+      d.treino_itens = d.treino_itens.filter((i) => i.treino_id !== t.id);
+      itens.forEach((i, n) => d.treino_itens.push({
+        id: novoId(), treino_id: t.id, exercicio: i.exercicio, video_url: i.video_url || '', series: i.series || '',
+        repeticoes: i.repeticoes || '', carga: i.carga || '', descanso: i.descanso || '', observacao: i.observacao || '', ordem: n,
+        blocos: Array.isArray(i.blocos) && i.blocos.length ? i.blocos.map((b) => ({ ...b })) : null,
+        alternativos: Array.isArray(i.alternativos) && i.alternativos.length ? i.alternativos.map((x) => ({ ...x })) : null
+      }));
+      gravar(d);
+      return t;
+    },
+    async arquivarTreino(id, arquivado) {
+      const d = ler(); exigirTreinadora(d);
+      const t = d.treinos.find((x) => x.id === id); if (t) t.arquivado = arquivado; gravar(d);
+    },
+    async excluirTreino(id) {
+      const d = ler(); exigirTreinadora(d);
+      d.treinos = d.treinos.filter((t) => t.id !== id);
+      d.treino_itens = d.treino_itens.filter((i) => i.treino_id !== id);
+      d.checkins.forEach((c) => { if (c.treino_id === id) c.treino_id = null; });
+      gravar(d);
+    },
+    async exerciciosConhecidos() {
+      const d = ler(); exigirTreinadora(d);
+      const m = new Map();
+      d.treino_itens.forEach((i) => { const k = i.exercicio.trim().toLowerCase(); if (!m.has(k) || (i.video_url && !m.get(k).video_url)) m.set(k, { exercicio: i.exercicio, video_url: i.video_url }); });
+      return [...m.values()].sort((a, b) => a.exercicio.localeCompare(b.exercicio));
+    },
+
+    async listarAerobicos(alunoId) {
+      const d = ler(); d.aerobicos = d.aerobicos || [];
+      if (!podeVer(d, alunoId)) return [];
+      return d.aerobicos.filter((a) => a.aluno_id === alunoId).sort((a, b) => a.ordem - b.ordem || a.created_at.localeCompare(b.created_at));
+    },
+    async salvarAerobico(a) {
+      const d = ler(); exigirTreinadora(d); d.aerobicos = d.aerobicos || [];
+      const campos = { modalidade: a.modalidade, duracao: a.duracao || null, intensidade: a.intensidade || null, frequencia: a.frequencia || null,
+        momento: a.momento || null, observacao: a.observacao || null, ativo: a.ativo !== false };
+      const x = a.id && d.aerobicos.find((y) => y.id === a.id);
+      if (x) Object.assign(x, campos);
+      else d.aerobicos.push({ id: novoId(), aluno_id: a.aluno_id, ...campos, ordem: d.aerobicos.filter((y) => y.aluno_id === a.aluno_id).length, created_at: agora() });
+      gravar(d);
+    },
+    async excluirAerobico(id) {
+      const d = ler(); exigirTreinadora(d);
+      d.aerobicos = (d.aerobicos || []).filter((a) => a.id !== id); gravar(d);
+    },
+    async moverTreino(id, rotinaId) {
+      const d = ler(); exigirTreinadora(d);
+      const t = d.treinos.find((x) => x.id === id); if (t) t.rotina_id = rotinaId; gravar(d);
+    },
+    async listarRotinas(alunoId) {
+      const d = ler(); d.rotinas = d.rotinas || [];
+      if (!podeVer(d, alunoId)) return [];
+      return d.rotinas.filter((r) => r.aluno_id === alunoId).map((r) => ({ ...r, qtd: d.treinos.filter((t) => t.rotina_id === r.id).length }))
+        .sort((a, b) => (b.inicio || '').localeCompare(a.inicio || '') || b.created_at.localeCompare(a.created_at));
+    },
+    async obterRotina(id) {
+      const d = ler(); const r = (d.rotinas || []).find((x) => x.id === id);
+      return r && podeVer(d, r.aluno_id) ? { ...r } : null;
+    },
+    async salvarRotina(rot) {
+      const d = ler(); exigirTreinadora(d); d.rotinas = d.rotinas || [];
+      const campos = { nome: rot.nome, inicio: rot.inicio || null, fim: rot.fim || null, objetivo: rot.objetivo || null, nivel: rot.nivel || null };
+      let r = rot.id && d.rotinas.find((x) => x.id === rot.id);
+      if (r) Object.assign(r, campos);
+      else { r = { id: novoId(), aluno_id: rot.aluno_id, ...campos, arquivada: false, excluida_em: null, created_at: agora() }; d.rotinas.push(r); }
+      gravar(d); return { ...r };
+    },
+    async marcarRotina(id, campos) {
+      const d = ler(); exigirTreinadora(d);
+      const r = (d.rotinas || []).find((x) => x.id === id); if (r) Object.assign(r, campos); gravar(d);
+    },
+    async apagarRotina(id) {
+      const d = ler(); exigirTreinadora(d);
+      const ids = d.treinos.filter((t) => t.rotina_id === id).map((t) => t.id);
+      d.treinos = d.treinos.filter((t) => t.rotina_id !== id);
+      d.treino_itens = d.treino_itens.filter((i) => !ids.includes(i.treino_id));
+      d.checkins.forEach((c) => { if (ids.includes(c.treino_id)) c.treino_id = null; });
+      d.rotinas = d.rotinas.filter((r) => r.id !== id);
+      gravar(d);
+    },
+    async listarCargas(alunoId) {
+      const d = ler(); d.cargas = d.cargas || [];
+      if (!podeVer(d, alunoId)) return [];
+      return d.cargas.filter((c) => c.aluno_id === alunoId).sort((a, b) => a.dia.localeCompare(b.dia));
+    },
+    async registrarCarga(r0) {
+      const d = ler(); d.cargas = d.cargas || [];
+      const me = d.sessao; const chave = r0.exercicio.trim().toLowerCase();
+      let c = d.cargas.find((x) => x.aluno_id === me && x.dia === r0.dia && x.chave === chave);
+      const res = r0.series ? resumoSeries(r0.series) : (r0.carga === null || r0.carga === '' || Number.isNaN(r0.carga) ? null : { carga: r0.carga, reps: r0.reps || null, series: null });
+      if (!res) { d.cargas = d.cargas.filter((x) => x !== c); gravar(d); return null; }
+      if (c) Object.assign(c, { ...res, treino_id: r0.treino_id || null });
+      else d.cargas.push(c = { id: novoId(), aluno_id: me, dia: r0.dia, treino_id: r0.treino_id || null, exercicio: r0.exercicio.trim(), chave, ...res, created_at: agora() });
+      gravar(d); return { ...c };
+    },
+    async listarFeedbacks(alunoId) {
+      const d = ler(); exigirTreinadora(d);
+      return (d.feedbacks || []).filter((f) => f.aluno_id === alunoId).sort((a, b) => b.created_at.localeCompare(a.created_at));
+    },
+    async salvarFeedback(f) {
+      const d = ler(); exigirTreinadora(d); d.feedbacks = d.feedbacks || [];
+      let x = f.id && d.feedbacks.find((y) => y.id === f.id);
+      const campos = { inicio: f.inicio, fim: f.fim, rotina_id: f.rotina_id || null, texto: f.texto || '', enviado_em: f.enviado_em || null };
+      if (x) Object.assign(x, campos); else d.feedbacks.push(x = { id: novoId(), aluno_id: f.aluno_id, ...campos, created_at: agora() });
+      gravar(d); return { ...x };
+    },
+    async listarExercicios() {
+      const d = ler(); exigirTreinadora(d);
+      return (d.exercicios || []).slice().sort((a, b) => a.nome.localeCompare(b.nome));
+    },
+    async salvarExercicio(ex, arquivo) {
+      const d = ler(); exigirTreinadora(d); d.exercicios = d.exercicios || [];
+      const nome = ex.nome.trim();
+      if (d.exercicios.some((x) => x.id !== ex.id && x.nome.trim().toLowerCase() === nome.toLowerCase())) throw new Error('duplicate key value violates unique constraint "exercicios_nome_key"');
+      const campos = { nome, grupos: ex.grupos || [], equipamento: ex.equipamento || null, marcacoes: ex.marcacoes || [], instrucoes: ex.instrucoes || null,
+        serie_padrao: ex.serie_padrao || null, video_url: ex.video_url || null };
+      if (arquivo) Object.assign(campos, { video_url: URL.createObjectURL(arquivo), video_caminho: 'demo', video_tamanho: arquivo.size });
+      else if (campos.video_url !== (ex.video_url_original ?? campos.video_url)) Object.assign(campos, { video_caminho: null, video_tamanho: 0 });
+      let x = ex.id && d.exercicios.find((y) => y.id === ex.id);
+      if (x) Object.assign(x, campos); else { x = { id: novoId(), video_caminho: null, video_tamanho: 0, ...campos, created_at: agora() }; d.exercicios.push(x); }
+      gravar(d); return { ...x };
+    },
+    async excluirExercicio(ex) {
+      const d = ler(); exigirTreinadora(d);
+      d.exercicios = (d.exercicios || []).filter((x) => x.id !== ex.id); gravar(d);
+    },
+    async listarVideos() {
+      const d = ler(); exigirTreinadora(d);
+      return (d.videos || []).slice().sort((a, b) => a.nome.localeCompare(b.nome));
+    },
+    async salvarVideo(v) {
+      const d = ler(); exigirTreinadora(d);
+      d.videos = d.videos || [];
+      const nome = v.nome.trim();
+      if (d.videos.some((x) => x.id !== v.id && x.nome.trim().toLowerCase() === nome.toLowerCase())) throw new Error('duplicate key value violates unique constraint "videos_nome_key"');
+      if (v.id) Object.assign(d.videos.find((x) => x.id === v.id), { nome, url: v.url });
+      else d.videos.push({ id: novoId(), nome, url: v.url, caminho: null, tamanho: 0, created_at: agora() });
+      gravar(d);
+    },
+    async enviarVideo(nome, arquivo) {
+      const d = ler(); exigirTreinadora(d);
+      d.videos = d.videos || [];
+      if (d.videos.some((x) => x.nome.trim().toLowerCase() === nome.trim().toLowerCase())) throw new Error('duplicate key value violates unique constraint "videos_nome_key"');
+      d.videos.push({ id: novoId(), nome: nome.trim(), url: URL.createObjectURL(arquivo), caminho: 'demo', tamanho: arquivo.size, created_at: agora() });
+      gravar(d);
+    },
+    async excluirVideo(v) {
+      const d = ler(); exigirTreinadora(d);
+      d.videos = (d.videos || []).filter((x) => x.id !== v.id);
+      gravar(d);
+    },
+
+    async listarCheckins(alunoId) {
+      const d = ler();
+      return podeVer(d, alunoId) ? d.checkins.filter((c) => c.aluno_id === alunoId).sort((a, b) => b.dia.localeCompare(a.dia)) : [];
+    },
+    async fazerCheckin({ dia, treino, nota, intensidade, inicio, fim }) {
+      const d = ler();
+      const me = eu(d);
+      if (d.checkins.some((c) => c.aluno_id === me.id && c.dia === dia)) throw new Error('duplicate key value violates unique constraint "checkins_aluno_id_dia_key"');
+      d.checkins.push({ id: novoId(), aluno_id: me.id, dia, treino_id: treino ? treino.id : null, treino_nome: treino ? treino.nome : null, nota: nota || null,
+        intensidade: intensidade || null, inicio: inicio || null, fim: fim || null, resolvido_em: null, resposta: null, respondido_em: null, created_at: agora() });
+      gravar(d);
+    },
+    async listarFeedbacksTreino({ resolvidos = false } = {}) {
+      const d = ler(); exigirTreinadora(d);
+      return d.checkins.filter((c) => !!c.resolvido_em === resolvidos)
+        .map((c) => ({ ...c, aluno: d.profiles.find((p) => p.id === c.aluno_id) || null }))
+        .sort((a, b) => (b.created_at || '').localeCompare(a.created_at || '')).slice(0, 200);
+    },
+    async contarFeedbacksPendentes() { const d = ler(); return d.checkins.filter((c) => !c.resolvido_em).length; },
+    async resolverCheckins(ids, resolver = true) {
+      const d = ler(); exigirTreinadora(d);
+      d.checkins.forEach((c) => { if (ids.includes(c.id)) c.resolvido_em = resolver ? agora() : null; }); gravar(d);
+    },
+    async responderCheckin(id, texto) {
+      const d = ler(); exigirTreinadora(d);
+      const c = d.checkins.find((x) => x.id === id); Object.assign(c, { resposta: texto, respondido_em: agora(), resolvido_em: agora() }); gravar(d);
+    },
+    async excluirCheckin(id) {
+      const d = ler();
+      const c = d.checkins.find((x) => x.id === id);
+      if (!c || !podeVer(d, c.aluno_id)) throw new Error('Você não tem permissão para fazer isso.');
+      d.checkins = d.checkins.filter((x) => x.id !== id);
+      gravar(d);
+    },
+
+    async listarFotos(alunoId) {
+      const d = ler();
+      return podeVer(d, alunoId) ? d.fotos.filter((f) => f.aluno_id === alunoId).sort((a, b) => a.dia.localeCompare(b.dia)) : [];
+    },
+    async enviarFotos(alunoId, dia, lista) {
+      const d = ler();
+      if (!podeVer(d, alunoId)) throw new Error('Você não tem permissão para fazer isso.');
+      for (const { arquivo, angulo } of lista) {
+        const blob = await reduzirFoto(arquivo, 700, 0.7);
+        const caminho = `${alunoId}/${novoId()}.jpg`;
+        d.arquivos[caminho] = await blobParaDataUrl(blob);
+        d.fotos.push({ id: novoId(), aluno_id: alunoId, dia, angulo, caminho, created_at: agora() });
+      }
+      gravar(d);
+    },
+    async excluirFoto(foto) {
+      const d = ler();
+      if (!podeVer(d, foto.aluno_id)) throw new Error('Você não tem permissão para fazer isso.');
+      delete d.arquivos[foto.caminho];
+      d.fotos = d.fotos.filter((f) => f.id !== foto.id);
+      gravar(d);
+    },
+    async urlsFotos(caminhos) {
+      const d = ler(); const m = {};
+      caminhos.forEach((c) => { m[c] = d.arquivos[c] || ''; });
+      return m;
+    },
+    resetarDemo() { memoria = null; try { localStorage.removeItem(CHAVE); } catch { /* ignora */ } }
+  };
+}
+
+// =====================================================================
+// SUPABASE
+// =====================================================================
+function criarSupabase() {
+  let sb = null;
+  const ouvintes = new Set();
+  const r = async (consulta) => {
+    const { data, error } = await consulta;
+    if (error) throw error;
+    return data;
+  };
+  // o banco devolve no máximo 1000 linhas por vez: busca página por página
+  const todas = async (consulta) => {
+    const l = [];
+    for (;;) {
+      const p = await r(consulta().range(l.length, l.length + 999));
+      l.push(...p);
+      if (p.length < 1000) return l;
+    }
+  };
+  const SELECT_TREINO = '*, itens:treino_itens(*), rotina:rotinas(id, nome, inicio, fim, arquivada, excluida_em)';
+
+  return {
+    modo: 'supabase',
+    async iniciar() {
+      const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
+      sb = createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, {
+        auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+      });
+      sb.auth.onAuthStateChange((evento) => ouvintes.forEach((cb) => cb(evento)));
+    },
+    aoMudar(cb) { ouvintes.add(cb); },
+    async usuario() { const { data } = await sb.auth.getSession(); return data.session ? data.session.user : null; },
+    async entrar(email, senha) { await r(sb.auth.signInWithPassword({ email: email.trim(), password: senha })); },
+    async sair() { await sb.auth.signOut(); },
+    async recuperar(email) { await r(sb.auth.resetPasswordForEmail(email.trim(), { redirectTo: location.origin + location.pathname })); },
+    async novaSenha(senha) { await r(sb.auth.updateUser({ password: senha })); },
+
+    async meuPerfil() {
+      const u = await this.usuario();
+      return u ? r(sb.from('profiles').select('*').eq('id', u.id).maybeSingle()) : null;
+    },
+    async perfil(id) { return r(sb.from('profiles').select('*').eq('id', id).maybeSingle()); },
+    async atualizarPerfil(id, campos) {
+      const ok = {};
+      ['nome', 'nome_social', 'pronomes'].forEach((k) => { if (k in campos) ok[k] = campos[k] || (k === 'nome' ? '' : null); });
+      await r(sb.from('profiles').update(ok).eq('id', id));
+    },
+    async listarAlunos() { return r(sb.from('profiles').select('*').eq('papel', 'aluno')); },
+    async salvarInscricaoPush(sub) {
+      const j = sub.toJSON();
+      const { data: { user } } = await sb.auth.getUser();
+      await r(sb.from('push_inscricoes').upsert({ user_id: user.id, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth }, { onConflict: 'endpoint' }));
+    },
+    async tokenAcesso() { const { data } = await sb.auth.getSession(); return data.session ? data.session.access_token : ''; },
+    // ---------- gestão de alunos ----------
+    async listarFichas() { return todas(() => sb.from('alunos').select('*').order('id')); },
+    async salvarFicha(f) {
+      const campos = camposFicha(f);
+      if (f.id) return r(sb.from('alunos').update(campos).eq('id', f.id).select().single());
+      return r(sb.from('alunos').insert({ ...campos, ...(f.perfil_id ? { perfil_id: f.perfil_id } : {}) }).select().single());
+    },
+    async definirDupla(id, parceiro, pagante) { await r(sb.rpc('definir_dupla', { p_aluno: id, p_parceiro: parceiro || null, p_pagante: pagante || null })); },
+    async excluirFicha(id) { await r(sb.from('alunos').delete().eq('id', id)); },
+    async listarPagamentos(alunoId) {
+      const l = await todas(() => { const q = sb.from('pagamentos').select('*').order('dia', { ascending: false }).order('id'); return alunoId ? q.eq('aluno_id', alunoId) : q; });
+      return l;
+    },
+    async registrarPagamento({ aluno_id, dia, valor, forma, observacao, proximo }) {
+      await r(sb.rpc('registrar_pagamento', { p_aluno: aluno_id, p_dia: dia, p_valor: valor, p_forma: forma || null, p_observacao: observacao || null, p_proximo: proximo || null }));
+    },
+    async excluirPagamento(id) { await r(sb.rpc('excluir_pagamento', { p_id: id })); },
+    async obterMetas() { return (await r(sb.from('gestao_config').select('meta_receita, meta_hora').eq('id', 1).maybeSingle())) || {}; },
+    async salvarMetas(m) { await r(sb.from('gestao_config').update(m).eq('id', 1)); },
+    async checkinsDesde(dia) { return todas(() => sb.from('checkins').select('aluno_id, dia').gte('dia', dia).order('id')); },
+    async criarAcesso(alunoId) {
+      const resp = await fetch(String(CFG.supabaseUrl).replace(/\/$/, '') + '/functions/v1/criar-acesso', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', apikey: CFG.supabaseAnonKey, Authorization: `Bearer ${await this.tokenAcesso()}` },
+        body: JSON.stringify({ aluno_id: alunoId })
+      });
+      const j = await resp.json().catch(() => ({}));
+      if (!resp.ok || !j.token) throw new Error(j.erro || 'A criação de acessos ainda não foi ativada no Supabase.');
+      return j;
+    },
+    async entrarComConvite(token) { await r(sb.auth.verifyOtp({ token_hash: token, type: 'recovery' })); },
+    async resumoAlunos() {
+      const [cks, ans] = await Promise.all([
+        r(sb.from('checkins').select('aluno_id, dia').order('dia', { ascending: false }).limit(2000)),
+        r(sb.from('anamneses').select('aluno_id'))
+      ]);
+      const res = {};
+      (cks || []).forEach((c) => { if (!res[c.aluno_id]) res[c.aluno_id] = { ultimoCheckin: c.dia, temAnamnese: false }; });
+      (ans || []).forEach((a) => { res[a.aluno_id] = res[a.aluno_id] || { ultimoCheckin: null }; res[a.aluno_id].temAnamnese = true; });
+      return res;
+    },
+
+    async obterAnamnese(alunoId) { return r(sb.from('anamneses').select('*').eq('aluno_id', alunoId).maybeSingle()); },
+    async salvarAnamnese(alunoId, respostas, consentimento) {
+      await r(sb.from('anamneses').upsert({ aluno_id: alunoId, respostas, consentimento, updated_at: agora() }));
+    },
+
+    async listarTreinos(alunoId) {
+      const l = await r(sb.from('treinos').select(SELECT_TREINO).eq('aluno_id', alunoId).order('ordem').order('created_at'));
+      return (l || []).map(ordenarItens);
+    },
+    async obterTreino(id) {
+      const t = await r(sb.from('treinos').select(SELECT_TREINO).eq('id', id).maybeSingle());
+      return t ? ordenarItens(t) : null;
+    },
+    async salvarTreino(treino, itens) {
+      let t;
+      if (treino.id) {
+        t = await r(sb.from('treinos').update({ nome: treino.nome, observacoes: treino.observacoes, updated_at: agora() })
+          .eq('id', treino.id).select().single());
+      } else {
+        const { count } = await sb.from('treinos').select('id', { count: 'exact', head: true }).eq('aluno_id', treino.aluno_id);
+        t = await r(sb.from('treinos').insert({ aluno_id: treino.aluno_id, rotina_id: treino.rotina_id || null, nome: treino.nome, observacoes: treino.observacoes, ordem: count || 0 })
+          .select().single());
+      }
+      await r(sb.from('treino_itens').delete().eq('treino_id', t.id));
+      if (itens.length) {
+        await r(sb.from('treino_itens').insert(itens.map((i, n) => ({
+          treino_id: t.id, exercicio: i.exercicio, video_url: i.video_url || null, series: i.series || null,
+          repeticoes: i.repeticoes || null, carga: i.carga || null, descanso: i.descanso || null,
+          observacao: i.observacao || null, ordem: n,
+          blocos: Array.isArray(i.blocos) && i.blocos.length ? i.blocos : null,
+          alternativos: Array.isArray(i.alternativos) && i.alternativos.length ? i.alternativos : null
+        }))));
+      }
+      return t;
+    },
+    async arquivarTreino(id, arquivado) { await r(sb.from('treinos').update({ arquivado }).eq('id', id)); },
+    async excluirTreino(id) { await r(sb.from('treinos').delete().eq('id', id)); },
+    async exerciciosConhecidos() {
+      const l = await r(sb.from('treino_itens').select('exercicio, video_url').limit(3000));
+      const m = new Map();
+      (l || []).forEach((i) => { const k = i.exercicio.trim().toLowerCase(); if (!m.has(k) || (i.video_url && !m.get(k).video_url)) m.set(k, i); });
+      return [...m.values()].sort((a, b) => a.exercicio.localeCompare(b.exercicio));
+    },
+
+    async listarAerobicos(alunoId) {
+      return r(sb.from('aerobicos').select('*').eq('aluno_id', alunoId).order('ordem').order('created_at'));
+    },
+    async salvarAerobico(a) {
+      const campos = { modalidade: a.modalidade, duracao: a.duracao || null, intensidade: a.intensidade || null, frequencia: a.frequencia || null,
+        momento: a.momento || null, observacao: a.observacao || null, ativo: a.ativo !== false };
+      if (a.id) await r(sb.from('aerobicos').update(campos).eq('id', a.id));
+      else {
+        const { count } = await sb.from('aerobicos').select('id', { count: 'exact', head: true }).eq('aluno_id', a.aluno_id);
+        await r(sb.from('aerobicos').insert({ aluno_id: a.aluno_id, ...campos, ordem: count || 0 }));
+      }
+    },
+    async excluirAerobico(id) { await r(sb.from('aerobicos').delete().eq('id', id)); },
+    async moverTreino(id, rotinaId) { await r(sb.from('treinos').update({ rotina_id: rotinaId }).eq('id', id)); },
+    async listarRotinas(alunoId) {
+      const l = await r(sb.from('rotinas').select('*, treinos(count)').eq('aluno_id', alunoId)
+        .order('inicio', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }));
+      return (l || []).map((x) => ({ ...x, qtd: (x.treinos && x.treinos[0] && x.treinos[0].count) || 0 }));
+    },
+    async obterRotina(id) {
+      return r(sb.from('rotinas').select('*').eq('id', id).maybeSingle());
+    },
+    async salvarRotina(rot) {
+      const campos = { nome: rot.nome, inicio: rot.inicio || null, fim: rot.fim || null, objetivo: rot.objetivo || null, nivel: rot.nivel || null };
+      if (rot.id) return r(sb.from('rotinas').update(campos).eq('id', rot.id).select().single());
+      return r(sb.from('rotinas').insert({ aluno_id: rot.aluno_id, ...campos }).select().single());
+    },
+    async marcarRotina(id, campos) { await r(sb.from('rotinas').update(campos).eq('id', id)); },
+    async apagarRotina(id) { await r(sb.from('rotinas').delete().eq('id', id)); },
+    async listarCargas(alunoId) {
+      return r(sb.from('cargas').select('*').eq('aluno_id', alunoId).order('dia'));
+    },
+    async registrarCarga(r0) {
+      const me = (await sb.auth.getUser()).data.user.id;
+      const chave = r0.exercicio.trim().toLowerCase();
+      const res = r0.series ? resumoSeries(r0.series) : (r0.carga === null || r0.carga === '' || Number.isNaN(r0.carga) ? null : { carga: r0.carga, reps: r0.reps || null, series: null });
+      if (!res) {
+        await r(sb.from('cargas').delete().eq('aluno_id', me).eq('dia', r0.dia).eq('chave', chave)); return null;
+      }
+      return r(sb.from('cargas').upsert({ aluno_id: me, dia: r0.dia, treino_id: r0.treino_id || null, exercicio: r0.exercicio.trim(), chave, ...res },
+        { onConflict: 'aluno_id,dia,chave' }).select().single());
+    },
+    async listarFeedbacks(alunoId) {
+      return r(sb.from('feedbacks').select('*').eq('aluno_id', alunoId).order('created_at', { ascending: false }));
+    },
+    async salvarFeedback(f) {
+      const campos = { inicio: f.inicio, fim: f.fim, rotina_id: f.rotina_id || null, texto: f.texto || '', enviado_em: f.enviado_em || null };
+      if (f.id) return r(sb.from('feedbacks').update(campos).eq('id', f.id).select().single());
+      return r(sb.from('feedbacks').insert({ aluno_id: f.aluno_id, ...campos }).select().single());
+    },
+    async listarExercicios() {
+      return r(sb.from('exercicios').select('*').order('nome'));
+    },
+    async salvarExercicio(ex, arquivo) {
+      const campos = { nome: ex.nome.trim(), grupos: ex.grupos || [], equipamento: ex.equipamento || null, marcacoes: ex.marcacoes || [],
+        instrucoes: ex.instrucoes || null, serie_padrao: ex.serie_padrao || null, video_url: ex.video_url || null };
+      let novoCaminho = null;
+      if (arquivo) {
+        const ext = ((arquivo.name || '').match(/\.([a-z0-9]{2,4})$/i) || [, 'mp4'])[1].toLowerCase();
+        novoCaminho = `${novoId()}.${ext}`;
+        await r(sb.storage.from('videos').upload(novoCaminho, arquivo, { contentType: arquivo.type || 'video/mp4', cacheControl: '31536000' }));
+        Object.assign(campos, { video_url: sb.storage.from('videos').getPublicUrl(novoCaminho).data.publicUrl, video_caminho: novoCaminho, video_tamanho: arquivo.size });
+      } else if (campos.video_url !== (ex.video_url_original ?? campos.video_url)) {
+        Object.assign(campos, { video_caminho: null, video_tamanho: 0 });
+      }
+      try {
+        const salvo = ex.id ? await r(sb.from('exercicios').update(campos).eq('id', ex.id).select().single())
+          : await r(sb.from('exercicios').insert(campos).select().single());
+        // vídeo antigo enviado do celular que foi trocado: apaga o arquivo
+        if (ex.video_caminho && (novoCaminho || campos.video_caminho === null)) await sb.storage.from('videos').remove([ex.video_caminho]);
+        return salvo;
+      } catch (e) {
+        if (novoCaminho) await sb.storage.from('videos').remove([novoCaminho]);
+        throw e;
+      }
+    },
+    async excluirExercicio(ex) {
+      if (ex.video_caminho) await sb.storage.from('videos').remove([ex.video_caminho]);
+      await r(sb.from('exercicios').delete().eq('id', ex.id));
+    },
+    async listarVideos() {
+      return r(sb.from('videos').select('*').order('nome'));
+    },
+    async salvarVideo(v) {
+      if (v.id) await r(sb.from('videos').update({ nome: v.nome.trim(), url: v.url }).eq('id', v.id));
+      else await r(sb.from('videos').insert({ nome: v.nome.trim(), url: v.url }));
+    },
+    async enviarVideo(nome, arquivo) {
+      const ext = ((arquivo.name || '').match(/\.([a-z0-9]{2,4})$/i) || [, 'mp4'])[1].toLowerCase();
+      const caminho = `${novoId()}.${ext}`;
+      await r(sb.storage.from('videos').upload(caminho, arquivo, { contentType: arquivo.type || 'video/mp4', cacheControl: '31536000' }));
+      const url = sb.storage.from('videos').getPublicUrl(caminho).data.publicUrl;
+      try {
+        await r(sb.from('videos').insert({ nome: nome.trim(), url, caminho, tamanho: arquivo.size }));
+      } catch (e) {
+        await sb.storage.from('videos').remove([caminho]);
+        throw e;
+      }
+    },
+    async excluirVideo(v) {
+      if (v.caminho) await sb.storage.from('videos').remove([v.caminho]);
+      await r(sb.from('videos').delete().eq('id', v.id));
+    },
+
+    async listarCheckins(alunoId) {
+      return r(sb.from('checkins').select('*').eq('aluno_id', alunoId).order('dia', { ascending: false }).limit(800));
+    },
+    async fazerCheckin({ dia, treino, nota, intensidade, inicio, fim }) {
+      const u = await this.usuario();
+      const novo = await r(sb.from('checkins').insert({
+        aluno_id: u.id, dia, treino_id: treino ? treino.id : null, treino_nome: treino ? treino.nome : null, nota: nota || null,
+        intensidade: intensidade || null, inicio: inicio || null, fim: fim || null
+      }).select('id').single());
+      // avisa a treinadora (notificação no celular); se falhar, o check-in continua salvo
+      try {
+        const { data } = await sb.auth.getSession();
+        fetch(String(CFG.supabaseUrl).replace(/\/$/, '') + '/functions/v1/notificar', {
+          method: 'POST', keepalive: true,
+          headers: { 'Content-Type': 'application/json', apikey: CFG.supabaseAnonKey, Authorization: `Bearer ${data.session.access_token}` },
+          body: JSON.stringify({ checkin_id: novo.id })
+        }).catch(() => {});
+      } catch (e) { /* sem notificação */ }
+    },
+    async excluirCheckin(id) { await r(sb.from('checkins').delete().eq('id', id)); },
+    async listarFeedbacksTreino({ resolvidos = false } = {}) {
+      let q = sb.from('checkins').select('*, aluno:profiles(id, nome, nome_social, email)');
+      q = resolvidos ? q.not('resolvido_em', 'is', null) : q.is('resolvido_em', null);
+      return r(q.order('created_at', { ascending: false }).limit(200));
+    },
+    async contarFeedbacksPendentes() {
+      const { count, error } = await sb.from('checkins').select('id', { count: 'exact', head: true }).is('resolvido_em', null);
+      if (error) throw error; return count || 0;
+    },
+    async resolverCheckins(ids, resolver = true) {
+      if (!ids.length) return;
+      await r(sb.from('checkins').update({ resolvido_em: resolver ? new Date().toISOString() : null }).in('id', ids));
+    },
+    async responderCheckin(id, texto) {
+      const agora = new Date().toISOString();
+      await r(sb.from('checkins').update({ resposta: texto, respondido_em: agora, resolvido_em: agora }).eq('id', id));
+    },
+
+    async listarFotos(alunoId) {
+      return r(sb.from('fotos').select('*').eq('aluno_id', alunoId).order('dia').order('created_at'));
+    },
+    async enviarFotos(alunoId, dia, lista) {
+      for (const { arquivo, angulo } of lista) {
+        const blob = await reduzirFoto(arquivo, 2000, 0.85);
+        const caminho = `${alunoId}/${novoId()}.jpg`;
+        await r(sb.storage.from('fotos').upload(caminho, blob, { contentType: 'image/jpeg' }));
+        await r(sb.from('fotos').insert({ aluno_id: alunoId, dia, angulo, caminho }));
+      }
+    },
+    async excluirFoto(foto) {
+      await sb.storage.from('fotos').remove([foto.caminho]);
+      await r(sb.from('fotos').delete().eq('id', foto.id));
+    },
+    async urlsFotos(caminhos) {
+      if (!caminhos.length) return {};
+      const l = await r(sb.storage.from('fotos').createSignedUrls(caminhos, 3600));
+      const m = {};
+      (l || []).forEach((x) => { if (x.path && x.signedUrl) m[x.path] = x.signedUrl; });
+      return m;
+    }
+  };
+}
+
+export const dados = MODO_DEMO ? criarDemo() : criarSupabase();
+
+// Linhas de séries de um exercício (ex.: 1x20 aquecimento + 3x8-10 força).
+// Exercícios antigos, sem linhas, viram uma linha só com os campos de sempre.
+// Resume as séries anotadas: a carga principal é a maior das séries de trabalho (usada na Evolução)
+export function resumoSeries(series) {
+  const ok = (series || []).filter((x) => x && x.carga !== null && x.carga !== '' && !Number.isNaN(Number(x.carga)));
+  if (!ok.length) return null;
+  const trab = ok.filter((x) => !x.aquec);
+  const base = trab.length ? trab : ok;
+  const top = base.reduce((m, x) => (Number(x.carga) > Number(m.carga) ? x : m), base[0]);
+  return { carga: Number(top.carga), reps: top.reps || null, series: (series || []).map(({ rot, aquec, carga, reps }) => ({ rot, aquec: !!aquec, carga: carga === null || carga === '' ? null : Number(carga), reps: reps || '' })) };
+}
+
+export function blocosDe(it) {
+  if (Array.isArray(it.blocos) && it.blocos.length) return it.blocos;
+  return [{ tipo: '', series: it.series || '', repeticoes: it.repeticoes || '', carga: it.carga || '', descanso: it.descanso || '' }];
+}
+
+// Copia uma rotina inteira (com treinos e exercícios) para o mesmo aluno ou para outro.
+export async function duplicarRotina(api, rotinaId, destino) {
+  const origem = await api.obterRotina(rotinaId);
+  const treinos = (await api.listarTreinos(origem.aluno_id)).filter((t) => t.rotina_id === rotinaId);
+  const nova = await api.salvarRotina({ aluno_id: destino.aluno_id, nome: destino.nome, inicio: destino.inicio, fim: destino.fim,
+    objetivo: destino.objetivo ?? origem.objetivo, nivel: destino.nivel ?? origem.nivel });
+  for (const t of treinos) {
+    await api.salvarTreino({ aluno_id: destino.aluno_id, rotina_id: nova.id, nome: t.nome, observacoes: t.observacoes },
+      t.itens.map(({ id, treino_id, ...i }) => i));
+  }
+  return nova;
+}
+
+// O treino está valendo para o aluno agora? (não arquivado e rotina atual)
+export function treinoAtual(t) {
+  if (t.arquivado) return false;
+  const r = t.rotina;
+  return !r || (!r.arquivada && !r.excluida_em);
+}
