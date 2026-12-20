@@ -1,7 +1,7 @@
 // Camada de dados: Supabase (de verdade) ou demonstração (dados no próprio aparelho).
 // As telas usam apenas o objeto `dados` exportado aqui.
 
-import { somarMeses, somarDias } from './metricas.js?v=25';
+import { somarMeses, somarDias } from './metricas.js?v=26';
 
 const CFG = window.APP_CONFIG || {};
 export const MODO_DEMO = !(CFG.supabaseUrl && CFG.supabaseAnonKey);
@@ -226,6 +226,7 @@ function criarDemo() {
     },
     // ---------- gestão de alunos ----------
     async listarFichas() { const d = ler(); exigirTreinadora(d); gravar(d); return d.fichas.map((a) => ({ ...a })); },
+    async resumoMfit() { return null; },
     async salvarFicha(f) {
       const d = ler(); exigirTreinadora(d);
       const campos = camposFicha(f);
@@ -591,6 +592,10 @@ function criarSupabase() {
     },
     async definirDupla(id, parceiro, pagante) { await r(sb.rpc('definir_dupla', { p_aluno: id, p_parceiro: parceiro || null, p_pagante: pagante || null })); },
     async excluirFicha(id) { await r(sb.from('alunos').delete().eq('id', id)); },
+    async resumoMfit(fichaId) {
+      const { data, error } = await sb.from('alunos_mfit').select('n_rotinas,n_feitos,ultimo_treino,aplicado_em').eq('ficha_id', fichaId).maybeSingle();
+      return error ? null : data; // sem a tabela (ainda não ativada) a ficha abre normalmente
+    },
     async listarPagamentos(alunoId) {
       const l = await todas(() => { const q = sb.from('pagamentos').select('*').order('dia', { ascending: false }).order('id'); return alunoId ? q.eq('aluno_id', alunoId) : q; });
       return l;

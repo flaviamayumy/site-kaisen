@@ -1,10 +1,10 @@
 // KAISEN · Área do aluno — login, área da treinadora e as abas do aluno.
-import { dados, MODO_DEMO, hojeISO, traduzirErro, blocosDe, duplicarRotina, treinoAtual } from './dados.js?v=25';
+import { dados, MODO_DEMO, hojeISO, traduzirErro, blocosDe, duplicarRotina, treinoAtual } from './dados.js?v=26';
 import {
   h, limpar, icone, aviso, confirmar, acao, campo, dataBR, videoYoutube, idYoutube, nomeExibicao, vazio,
   videoPlayer, temVideo, miniaturaVideo, ehArquivoVideo, escolherExercicio, formulario, menuPontos, autocompletar, filtrar, fotosAmpliaveis, editarFoto, semAcento
-} from './ui.js?v=25';
-import { criarGestao } from './gestao.js?v=25';
+} from './ui.js?v=26';
+import { criarGestao } from './gestao.js?v=26';
 
 const CFG = window.APP_CONFIG || {};
 const app = document.getElementById('app');
@@ -680,7 +680,7 @@ function periodoRotina(r) {
 }
 
 const OBJETIVOS = ['Adaptação', 'Hipertrofia', 'Emagrecimento', 'Força', 'Condicionamento', 'Resistência', 'Saúde e qualidade de vida', 'Performance'];
-const NIVEIS = ['Iniciante', 'Intermediário', 'Avançado'];
+const NIVEIS = ['Adaptação', 'Iniciante', 'Intermediário', 'Avançado'];
 
 function camposRotina(r = {}) {
   const nome = h('input', { value: r.nome || '', required: true, placeholder: 'ex.: Adaptação · Mesociclo I · Troca 1' });

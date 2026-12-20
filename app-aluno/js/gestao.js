@@ -1,10 +1,10 @@
 // Gestão de alunos (só a treinadora): lista, ficha, pagamentos, saídas e painel.
-import { dados, hojeISO, traduzirErro } from './dados.js?v=25';
-import { h, limpar, icone, aviso, confirmar, acao, campo, dataBR, nomeExibicao, vazio, formulario, menuPontos, semAcento } from './ui.js?v=25';
+import { dados, hojeISO, traduzirErro } from './dados.js?v=26';
+import { h, limpar, icone, aviso, confirmar, acao, campo, dataBR, nomeExibicao, vazio, formulario, menuPontos, semAcento } from './ui.js?v=26';
 import {
   MESES_PLANO, NOMES_MES, REGRAS, diasEntre, somarDias, somarMeses, ativo, passagens, valorMensal, valorHora, mesesDeCasa,
   vencimentoSugerido, proximoDepoisDePagar, calcular, alertas
-} from './metricas.js?v=25';
+} from './metricas.js?v=26';
 
 const OBJETIVOS = ['Emagrecimento', 'Hipertrofia', 'Força', 'Saúde e mobilidade', 'Performance esportiva', 'Reabilitação', 'Outro'];
 const CANAIS = ['Indicação', 'Instagram', 'Academia', 'Google', 'Site', 'Profissional de saúde', 'Outro'];
@@ -370,8 +370,8 @@ export function criarGestao({ pagina, girando, app, primeiroNome }) {
       limpar(el, vazio('Este aluno já tem conta no app, mas ainda não tem ficha.', h('button', { type: 'button', class: 'btn pequeno', onclick: editar }, 'Completar ficha')));
       return a;
     }
-    const [pagamentos, anam, cks] = await Promise.all([dados.listarPagamentos(a.id),
-      a.perfil_id ? dados.obterAnamnese(a.perfil_id) : null, a.perfil_id ? dados.listarCheckins(a.perfil_id) : []]);
+    const [pagamentos, anam, cks, mfit] = await Promise.all([dados.listarPagamentos(a.id),
+      a.perfil_id ? dados.obterAnamnese(a.perfil_id) : null, a.perfil_id ? dados.listarCheckins(a.perfil_id) : [], dados.resumoMfit(a.id)]);
     const resp = (anam && anam.respostas) || {};
     const total = pagamentos.reduce((t, p) => t + Number(p.valor), 0);
     const porHora = valorHora(a);
@@ -424,7 +424,12 @@ export function criarGestao({ pagina, girando, app, primeiroNome }) {
           linha('Valor por hora', porHora && reais(porHora)), linha('Último reajuste', dataBR(a.ultimo_reajuste)), linha('Total pago', total ? reais(total) : null)),
       a.dupla_pagante ? null : h('div', { class: 'linha-botoes' }, pagar), pagamentos.length ? historicoPag : null);
 
-    limpar(el, h('div', { class: 'painel painel-ficha' }, cab, saida, dinheiro, at ? blocoAcesso(a, recarregar) : null));
+    // histórico trazido do MFit: fica guardado até o aluno ganhar acesso ao app
+    const doMfit = mfit && !mfit.aplicado_em && (mfit.n_rotinas || mfit.n_feitos) ? h('div', { class: 'cartao' }, h('h2', null, 'Treinos do MFit'),
+      h('dl', { class: 'ges-dados' }, linha('Rotinas', mfit.n_rotinas ? String(mfit.n_rotinas) : null),
+        linha('Treinos feitos', mfit.n_feitos ? String(mfit.n_feitos) : null), linha('Último treino', dataBR(mfit.ultimo_treino))),
+      h('p', { class: 'muted' }, a.perfil_id ? 'Ainda não foram para o app.' : 'Estão guardados. Quando você criar o acesso, o aluno já encontra as rotinas, o histórico e as cargas no app.')) : null;
+    limpar(el, h('div', { class: 'painel painel-ficha' }, cab, saida, dinheiro, doMfit, at ? blocoAcesso(a, recarregar) : null));
     return a;
   }
 
