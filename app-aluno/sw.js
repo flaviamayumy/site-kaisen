@@ -1,5 +1,5 @@
 // Permite instalar o app e abrir rápido. Dados de login nunca são guardados aqui.
-const VERSAO = 'kaisen-v30';
+const VERSAO = 'kaisen-v31';
 const ARQUIVOS = [
   './', 'index.html', 'config.js', 'manifest.webmanifest', 'css/app.css', 'js/app.js', 'js/dados.js', 'js/ui.js', 'js/metricas.js', 'js/gestao.js',
   'img/bg.jpg', 'img/dragon.jpg', 'img/enso.jpg', 'img/torii.jpg',
