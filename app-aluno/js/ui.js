@@ -1,5 +1,5 @@
 // Pequenas ferramentas de interface (sem bibliotecas externas).
-import { traduzirErro } from './dados.js?v=24';
+import { traduzirErro } from './dados.js?v=25';
 
 // h('div', {class:'x', onclick: fn}, 'texto', outroElemento)
 // Textos sempre viram textContent — protege contra código malicioso.
@@ -410,7 +410,7 @@ export function ampliarFoto(lista, i = 0) {
     if (!item || !item.apagar) return;
     if (!(await confirmar('Apagar esta foto? Não dá para desfazer.', 'Apagar'))) return;
     btnApagar.disabled = true;
-    try { await item.apagar(); fechar(); } catch (err) { btnApagar.disabled = false; aviso(err.message || 'Não foi possível apagar.', 'erro'); }
+    try { await item.apagar(); fechar(); } catch (err) { btnApagar.disabled = false; aviso(traduzirErro(err), 'erro'); }
   } }, icone('trash', 16), ' Apagar foto');
   const dica = h('span', { class: 'zoom-dica' });
   const nivel = h('span', { class: 'zoom-nivel' });

@@ -1,10 +1,10 @@
 // KAISEN · Área do aluno — login, área da treinadora e as abas do aluno.
-import { dados, MODO_DEMO, hojeISO, traduzirErro, blocosDe, duplicarRotina, treinoAtual } from './dados.js?v=24';
+import { dados, MODO_DEMO, hojeISO, traduzirErro, blocosDe, duplicarRotina, treinoAtual } from './dados.js?v=25';
 import {
   h, limpar, icone, aviso, confirmar, acao, campo, dataBR, videoYoutube, idYoutube, nomeExibicao, vazio,
   videoPlayer, temVideo, miniaturaVideo, ehArquivoVideo, escolherExercicio, formulario, menuPontos, autocompletar, filtrar, fotosAmpliaveis, editarFoto, semAcento
-} from './ui.js?v=24';
-import { criarGestao } from './gestao.js?v=24';
+} from './ui.js?v=25';
+import { criarGestao } from './gestao.js?v=25';
 
 const CFG = window.APP_CONFIG || {};
 const app = document.getElementById('app');
@@ -104,7 +104,7 @@ function telaLogin(avisoOk) {
   const caixa = h('div', { 'aria-live': 'polite' });
   const entrar = h('button', { class: 'btn largo', type: 'submit' }, 'Entrar');
   const form = h('form', { novalidate: true, class: 'form' }, campo('E-mail', email), senha.el, caixa, entrar,
-    h('button', { type: 'button', class: 'link', onclick: () => telaEsqueci(email.value) }, 'Esqueci minha senha'));
+    h('button', { type: 'button', class: 'link', onclick: () => telaEsqueci() }, 'Esqueci minha senha'));
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     if (!email.value.trim() || !senha.input.value) return msg(caixa, 'Preencha e-mail e senha.');
@@ -131,7 +131,19 @@ function telaLogin(avisoOk) {
   email.focus({ preventScroll: true });
 }
 
-function telaEsqueci(emailInicial = '') {
+// O e-mail automático do Supabase sai em inglês, então o aluno pede o link à treinadora
+// (que gera em Ficha → "Novo link de senha").
+const WHATS_TREINADORA = '5514998508571';
+function telaEsqueci() {
+  const texto = encodeURIComponent('Oi, Flávia! Esqueci a minha senha do app Kaisen. Pode me mandar um novo link?');
+  telaEntrada(h('div', { class: 'cartao entrada-cartao' }, h('h2', null, 'Recuperar senha'),
+    h('p', { class: 'sub' }, 'Peça um novo link para a sua treinadora. Com ele, você cria outra senha na hora.'),
+    h('a', { class: 'btn largo', target: '_blank', rel: 'noopener', href: `https://wa.me/${WHATS_TREINADORA}?text=${texto}` }, 'Pedir link no WhatsApp'),
+    h('button', { type: 'button', class: 'link', onclick: () => telaLogin() }, 'Voltar para o login')));
+}
+
+// Só para a própria treinadora (endereço #/recuperar-email, sem botão no app)
+function telaRecuperarEmail(emailInicial = '') {
   const email = h('input', { type: 'email', autocomplete: 'username', inputmode: 'email', required: true, value: emailInicial });
   const caixa = h('div', { 'aria-live': 'polite' });
   const enviar = h('button', { class: 'btn largo', type: 'submit' }, 'Enviar link');
@@ -267,6 +279,7 @@ async function render() {
   const [r0, r1, r2, r3, r4] = partes;
   try {
     if (r0 === 'nova-senha') return telaNovaSenha();
+    if (r0 === 'recuperar-email') return telaRecuperarEmail();
     if (r0 === 'convite' && r1) return telaConvite(r1);
     if (!eu) {
       const u = await dados.usuario();

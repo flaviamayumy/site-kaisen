@@ -1,10 +1,10 @@
 // Gestão de alunos (só a treinadora): lista, ficha, pagamentos, saídas e painel.
-import { dados, hojeISO, traduzirErro } from './dados.js?v=24';
-import { h, limpar, icone, aviso, confirmar, acao, campo, dataBR, nomeExibicao, vazio, formulario, menuPontos, semAcento } from './ui.js?v=24';
+import { dados, hojeISO, traduzirErro } from './dados.js?v=25';
+import { h, limpar, icone, aviso, confirmar, acao, campo, dataBR, nomeExibicao, vazio, formulario, menuPontos, semAcento } from './ui.js?v=25';
 import {
   MESES_PLANO, NOMES_MES, REGRAS, diasEntre, somarDias, somarMeses, ativo, passagens, valorMensal, valorHora, mesesDeCasa,
   vencimentoSugerido, proximoDepoisDePagar, calcular, alertas
-} from './metricas.js?v=24';
+} from './metricas.js?v=25';
 
 const OBJETIVOS = ['Emagrecimento', 'Hipertrofia', 'Força', 'Saúde e mobilidade', 'Performance esportiva', 'Reabilitação', 'Outro'];
 const CANAIS = ['Indicação', 'Instagram', 'Academia', 'Google', 'Site', 'Profissional de saúde', 'Outro'];
@@ -349,7 +349,7 @@ export function criarGestao({ pagina, girando, app, primeiroNome }) {
         try { await navigator.clipboard.writeText(texto); aviso('Mensagem copiada!'); } catch (e) { aviso('Não consegui copiar. Use o botão do WhatsApp.', 'erro'); }
       } }, 'Copiar mensagem');
       limpar(caixa, h('h2', null, 'Acesso ao app'), h('p', null, 'Acesso pronto! Mande o link agora: ele vale por pouco tempo e só uma vez.'),
-        h('p', { class: 'muted' }, 'Se vencer, gere outro aqui ou peça para usar "Esqueci minha senha" na tela de entrada.'),
+        h('p', { class: 'muted' }, 'Se vencer ou a pessoa esquecer a senha, gere outro aqui.'),
         h('div', { class: 'linha-botoes' }, botaoWhats(a, texto, 'Enviar no WhatsApp'), copiar, a.perfil_id ? null : h('button', { type: 'button', class: 'btn texto', onclick: recarregar }, 'Concluir')));
     }));
     limpar(caixa, h('h2', null, 'Acesso ao app'),

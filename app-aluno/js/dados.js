@@ -1,7 +1,7 @@
 // Camada de dados: Supabase (de verdade) ou demonstração (dados no próprio aparelho).
 // As telas usam apenas o objeto `dados` exportado aqui.
 
-import { somarMeses, somarDias } from './metricas.js?v=24';
+import { somarMeses, somarDias } from './metricas.js?v=25';
 
 const CFG = window.APP_CONFIG || {};
 export const MODO_DEMO = !(CFG.supabaseUrl && CFG.supabaseAnonKey);
@@ -50,7 +50,10 @@ export function traduzirErro(e) {
   if (/Invalid login credentials/i.test(msg)) return 'E-mail ou senha incorretos.';
   if (/Email not confirmed/i.test(msg)) return 'Esta conta ainda não foi confirmada. Fale com a sua treinadora.';
   if (/(PGRST20[25])|relation .*(alunos|pagamentos|gestao_config).* does not exist|Could not find the (table|function)/i.test(`${(e && e.code) || ''} ${msg}`)) return 'A gestão de alunos ainda não foi ativada no banco de dados.';
-  if (/Token has expired|otp_expired|invalid.*token/i.test(msg)) return 'Este link já foi usado ou venceu. Peça um novo para a sua treinadora ou use "Esqueci minha senha".';
+  if (/has expired|otp_expired|link is invalid|invalid.*token/i.test(`${(e && e.code) || ''} ${msg}`)) return 'Este link já foi usado ou venceu. Peça um novo para a sua treinadora.';
+  if (/JWT|session.*missing|refresh token|session_not_found/i.test(msg)) return 'Sua sessão terminou. Saia e entre de novo.';
+  if (/validate email|invalid format|email.*invalid/i.test(msg)) return 'Confira o e-mail digitado.';
+  if (/weak|pwned|leaked/i.test(msg)) return 'Esta senha é fácil de adivinhar. Escolha outra.';
   if (/rate limit|too many/i.test(msg)) return 'Muitas tentativas. Espere alguns minutos e tente de novo.';
   if (/Password should be at least/i.test(msg)) return 'A senha precisa ter pelo menos 6 caracteres.';
   if (/same password|should be different/i.test(msg)) return 'A nova senha precisa ser diferente da anterior.';
@@ -61,7 +64,13 @@ export function traduzirErro(e) {
   if (/duplicate key.*exercicios/i.test(msg)) return 'Já existe um exercício com esse nome na sua base.';
   if (/exceeded the maximum allowed size|Payload too large|413/i.test(msg)) return 'O vídeo é grande demais (máximo de 50 MB). Grave mais curto ou em qualidade menor.';
   if (/payload too large|exceeded the maximum/i.test(msg)) return 'A foto é grande demais. Tente outra.';
-  return msg && msg.length < 140 ? msg : 'Não foi possível concluir. Tente de novo em instantes.';
+  if (/duplicate key/i.test(msg)) return 'Já existe um cadastro igual a este.';
+  // Só passam textos escritos por nós (Error simples ou aviso das funções do banco).
+  // Erros do Supabase e do navegador vêm em inglês: ficam no console e viram uma mensagem em português.
+  const nosso = e && ((e.constructor === Error && !e.code && !e.status) || e.code === 'P0001');
+  if (nosso && msg) return msg;
+  console.error('erro não traduzido:', e);
+  return 'Não foi possível concluir. Tente de novo em instantes.';
 }
 
 // Só os campos que a tela mandou (undefined = não mexe); texto vazio vira nulo
