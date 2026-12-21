@@ -1,5 +1,7 @@
 // Contas da gestão de alunos (sem tela e sem banco): receita, vencimentos, entradas e saídas.
-export const MESES_PLANO = { mensal: 1, bimestral: 2, trimestral: 3, semestral: 6 };
+export const MESES_PLANO = { mensal: 1, bimestral: 2, trimestral: 3, semestral: 6, permuta: 1 };
+// Permuta: a pessoa treina sem pagar (troca de serviços). Não entra em cobrança, atraso nem receita.
+export const permuta = (a) => a && a.plano === 'permuta';
 export const NOMES_MES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const DIAS_MES = 365.25 / 12;
 const SEMANAS_MES = 52 / 12;
@@ -18,7 +20,7 @@ export function somarMeses(iso, n) {
 // ---------- aluno ----------
 export const ativo = (a, hoje) => !a.saida || a.saida > hoje;
 export const passagens = (a) => [...(a.historico || []), { inicio: a.inicio, saida: a.saida, motivo: a.motivo_saida }];
-export const valorMensal = (a) => (a.dupla_pagante ? 0 : Number(a.valor || 0) / (MESES_PLANO[a.plano] || 1));
+export const valorMensal = (a) => (a.dupla_pagante || permuta(a) ? 0 : Number(a.valor || 0) / (MESES_PLANO[a.plano] || 1));
 export const mesesDeCasa = (a, hoje) => passagens(a).reduce((t, p) => t + Math.max(0, diasEntre(p.inicio, p.saida && p.saida < hoje ? p.saida : hoje)) / DIAS_MES, 0);
 // null quando falta algum dado; na dupla, o valor total é da mesma hora de aula
 export function valorHora(a) {
@@ -79,7 +81,7 @@ export function calcular(alunos, pagamentos, hoje) {
   const recorrente = ativos.reduce((t, a) => t + valorMensal(a), 0);
   const comHora = ativos.filter((a) => valorHora(a) !== null);
   const horas = comHora.reduce((t, a) => t + a.vezes_semana * a.minutos / 60 * SEMANAS_MES, 0);
-  const atrasados = ativos.filter((a) => !a.dupla_pagante && a.valor && a.proximo_vencimento && a.proximo_vencimento < hoje);
+  const atrasados = ativos.filter((a) => !a.dupla_pagante && !permuta(a) && a.valor && a.proximo_vencimento && a.proximo_vencimento < hoje);
   const duracoes = saidas.map((p) => Math.max(0, diasEntre(p.inicio, p.saida)) / DIAS_MES);
 
   const faixas = [['Até 3 meses', 0, 3], ['3 a 6 meses', 3, 6], ['6 a 12 meses', 6, 12], ['Mais de 1 ano', 12, Infinity]]
@@ -115,7 +117,7 @@ export function calcular(alunos, pagamentos, hoje) {
 export const REGRAS = { vence: 7, sumiu: 10, reajusteMeses: 12, reconquista: 90 };
 export function alertas(alunos, ultimoCheckin, hoje) {
   const at = alunos.filter((a) => ativo(a, hoje));
-  const paga = at.filter((a) => !a.dupla_pagante);
+  const paga = at.filter((a) => !a.dupla_pagante && !permuta(a));
   const ate = somarDias(hoje, REGRAS.vence);
   const proximoContato = (a) => somarDias([a.saida, a.ultimo_contato].filter(Boolean).sort().pop(), REGRAS.reconquista);
   const porData = (campo) => (a, b) => a[campo].localeCompare(b[campo]);

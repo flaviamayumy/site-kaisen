@@ -1,10 +1,10 @@
 // KAISEN · Área do aluno — login, área da treinadora e as abas do aluno.
-import { dados, MODO_DEMO, hojeISO, traduzirErro, blocosDe, duplicarRotina, treinoAtual } from './dados.js?v=26';
+import { dados, MODO_DEMO, hojeISO, traduzirErro, blocosDe, duplicarRotina, treinoAtual } from './dados.js?v=27';
 import {
   h, limpar, icone, aviso, confirmar, acao, campo, dataBR, videoYoutube, idYoutube, nomeExibicao, vazio,
   videoPlayer, temVideo, miniaturaVideo, ehArquivoVideo, escolherExercicio, formulario, menuPontos, autocompletar, filtrar, fotosAmpliaveis, editarFoto, semAcento
-} from './ui.js?v=26';
-import { criarGestao } from './gestao.js?v=26';
+} from './ui.js?v=27';
+import { criarGestao } from './gestao.js?v=27';
 
 const CFG = window.APP_CONFIG || {};
 const app = document.getElementById('app');
@@ -399,6 +399,71 @@ function cartaoNotificacoes() {
   return caixa;
 }
 
+// ---------- mensagem rápida para o aluno (WhatsApp / e-mail) ----------
+const LINK_APP = 'https://www.flaviamayumi.com.br/app-aluno';
+function soDigitos(t) { return String(t || '').replace(/\D/g, ''); }
+function telefoneBR(t) {
+  const d = soDigitos(t).replace(/^55(?=\d{10,11}$)/, '');
+  return d.length === 11 ? `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}` : d.length === 10 ? `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}` : String(t || '');
+}
+function linkWhats(tel, texto) {
+  let d = soDigitos(tel);
+  if (d.length === 10 || d.length === 11) d = '55' + d;
+  return `https://wa.me/${d}?text=${encodeURIComponent(texto)}`;
+}
+const MODELOS_MSG = [
+  ['Refazer anamnese', (n) => `Oi, ${n}! Tudo bem? 😊\nDei uma olhada na sua anamnese e algumas respostas ficaram incompletas. Consegue revisar com calma para eu montar o seu treino do jeito certo?\nÉ só abrir o app, na aba Anamnese: ${LINK_APP}\nQualquer dúvida, me chama!`, true],
+  ['Fotos de avaliação', (n) => `Oi, ${n}! Chegou a hora de atualizar as fotos de avaliação 📸\nAbra o app na aba Fotos e envie frente, lado e costas: ${LINK_APP}`],
+  ['Lembrete de check-in', (n) => `Oi, ${n}! Não esquece de fazer o check-in no app quando terminar o treino, e anotar as cargas 💪\nAssim eu consigo acompanhar a sua evolução de pertinho: ${LINK_APP}`],
+  ['Mensagem livre', (n) => `Oi, ${n}! `]
+];
+async function mensagemAluno(aluno, aoMudar) {
+  const nome = primeiroNome(aluno) || 'tudo bem';
+  let modelo = MODELOS_MSG[0];
+  const texto = h('textarea', { rows: 7 });
+  texto.value = modelo[1](nome);
+  const pedir = h('input', { type: 'checkbox', checked: true });
+  const linhaPedir = h('label', { class: 'check-linha' }, pedir, h('span', null, 'Mostrar no app do aluno um aviso para revisar a anamnese'));
+  const chips = h('div', { class: 'chips modelos-msg' }, MODELOS_MSG.map((m, i) => {
+    const b = h('button', { type: 'button', class: 'chip' + (i === 0 ? ' ativo' : '') }, m[0]);
+    b.addEventListener('click', () => {
+      modelo = m; texto.value = m[1](nome); linhaPedir.hidden = !m[2];
+      chips.querySelectorAll('.chip').forEach((x) => x.classList.toggle('ativo', x === b));
+    });
+    return b;
+  }));
+  const tel = h('input', { type: 'tel', inputmode: 'tel', value: aluno.telefone || '', placeholder: '(14) 99999-9999' });
+  const anteriorTel = aluno.telefone || '';
+  const fundoFechar = () => fundo.remove();
+  const enviar = async (via) => {
+    const msg = texto.value.trim();
+    if (!msg) return aviso('Escreva a mensagem.', 'erro');
+    if (via === 'whats' && soDigitos(tel.value).length < 10) return aviso('Coloque o WhatsApp do aluno com DDD.', 'erro');
+    if (via === 'email' && !aluno.email) return aviso('Este aluno não tem e-mail cadastrado.', 'erro');
+    // abre o app de mensagem já (precisa acontecer no toque, senão o celular bloqueia)
+    const url = via === 'whats' ? linkWhats(tel.value, msg)
+      : `mailto:${aluno.email}?subject=${encodeURIComponent(`${modelo[0] === 'Mensagem livre' ? 'Mensagem' : modelo[0]} — Treinadora Flávia Mayumi`)}&body=${encodeURIComponent(msg)}`;
+    if (via === 'whats') window.open(url, '_blank'); else location.href = url;
+    fundoFechar();
+    try {
+      if (tel.value.trim() !== anteriorTel) { await dados.atualizarPerfil(aluno.id, { telefone: tel.value.trim() }); aluno.telefone = tel.value.trim() || null; }
+      if (modelo[2] && pedir.checked) await dados.pedirRefazerAnamnese(aluno.id);
+      if (aoMudar) aoMudar();
+    } catch (e) { aviso(traduzirErro(e), 'erro'); }
+  };
+  const fundo = h('div', { class: 'cron-fundo', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Mensagem para ${nome}`, onclick: (e) => { if (e.target === fundo) fundoFechar(); } },
+    h('div', { class: 'cartao dialogo form-dialogo msg-dialogo' },
+      h('div', { class: 'escolha-topo' }, h('h2', null, `Mensagem para ${primeiroNome(aluno) || nomeExibicao(aluno)}`),
+        h('button', { class: 'btn-icone', type: 'button', 'aria-label': 'Fechar', onclick: fundoFechar }, '✕')),
+      h('label', { class: 'rotulo' }, 'Escolha um modelo'), chips,
+      campo('Mensagem (pode editar)', texto), linhaPedir,
+      campo('WhatsApp do aluno', tel, aluno.telefone ? null : 'Fica salvo na ficha para as próximas vezes.'),
+      h('div', { class: 'linha-botoes msg-botoes' },
+        h('button', { type: 'button', class: 'btn btn-whats', onclick: () => enviar('whats') }, icone('chat', 16), ' Enviar no WhatsApp'),
+        h('button', { type: 'button', class: 'btn secundario', onclick: () => enviar('email') }, 'Enviar por e-mail'))));
+  document.body.append(fundo);
+}
+
 // ---------- TREINADORA: início (saudação + atalhos), feedbacks e notificações ----------
 function saudacao() { const hr = new Date().getHours(); return hr < 12 ? 'Bom dia' : hr < 18 ? 'Boa tarde' : 'Boa noite'; }
 
@@ -535,23 +600,25 @@ async function telaAlunoDaTreinadora(id, aba, sub) {
     h('div', { class: 'cab-info' },
       h('strong', null, aluno.nome || 'Sem nome cadastrado'),
       aluno.nome_social ? h('small', null, `Nome social: ${aluno.nome_social}`) : null,
-      h('small', null, [aluno.pronomes, aluno.email].filter(Boolean).join(' · '))),
-    h('button', { class: 'btn-icone', type: 'button', 'aria-label': 'Editar dados do aluno', title: 'Editar dados', onclick: editarDados }, icone('edit', 18)));
+      h('small', null, [aluno.pronomes, aluno.email, aluno.telefone ? telefoneBR(aluno.telefone) : ''].filter(Boolean).join(' · '))),
+    h('button', { class: 'btn-icone', type: 'button', 'aria-label': 'Editar dados do aluno', title: 'Editar dados', onclick: editarDados }, icone('edit', 18)),
+    h('button', { class: 'btn pequeno btn-contato', type: 'button', onclick: () => mensagemAluno(aluno, desenharCab) }, icone('chat', 16), ' Mensagem'));
   function editarDados() {
     const nome = h('input', { value: aluno.nome || '' });
     const social = h('input', { value: aluno.nome_social || '' });
     const pron = h('input', { value: aluno.pronomes || '', placeholder: 'ex.: ela/dela' });
+    const tel = h('input', { value: aluno.telefone || '', type: 'tel', inputmode: 'tel', placeholder: '(14) 99999-9999' });
     const salvar = h('button', { class: 'btn pequeno', type: 'submit' }, 'Salvar');
     limpar(cab, h('form', { class: 'form largo', onsubmit: (e) => {
       e.preventDefault();
       acao(salvar, async () => {
-        await dados.atualizarPerfil(aluno.id, { nome: nome.value.trim(), nome_social: social.value.trim(), pronomes: pron.value.trim() });
-        Object.assign(aluno, { nome: nome.value.trim(), nome_social: social.value.trim() || null, pronomes: pron.value.trim() || null });
+        await dados.atualizarPerfil(aluno.id, { nome: nome.value.trim(), nome_social: social.value.trim(), pronomes: pron.value.trim(), telefone: tel.value.trim() });
+        Object.assign(aluno, { nome: nome.value.trim(), nome_social: social.value.trim() || null, pronomes: pron.value.trim() || null, telefone: tel.value.trim() || null });
         app.querySelector('.titulo-topo').textContent = nomeExibicao(aluno);
         aviso('Dados salvos!');
         desenharCab();
       });
-    } }, h('div', { class: 'grade-campos' }, campo('Nome completo', nome), campo('Nome social', social), campo('Pronomes', pron)),
+    } }, h('div', { class: 'grade-campos' }, campo('Nome completo', nome), campo('Nome social', social), campo('Pronomes', pron), campo('WhatsApp', tel)),
     h('div', { class: 'linha-botoes' }, salvar, h('button', { class: 'btn texto', type: 'button', onclick: desenharCab }, 'Cancelar'))));
   }
   desenharCab();
@@ -581,7 +648,9 @@ async function abaTreinos(el, aluno, souT, sub) {
     const aero = h('div', { class: 'aero-aluno' });
     limpar(el,
       !anamnese ? h('a', { class: 'cartao alerta-cartao', href: '#/anamnese' }, icone('clipboard'),
-        h('span', null, h('strong', null, 'Preencha sua anamnese'), h('small', null, 'Leva poucos minutos e é essencial para o seu treino.'))) : null,
+        h('span', null, h('strong', null, 'Preencha sua anamnese'), h('small', null, 'Leva poucos minutos e é essencial para o seu treino.')))
+        : anamnese.pedir_refazer ? h('a', { class: 'cartao alerta-cartao', href: '#/anamnese' }, icone('clipboard'),
+          h('span', null, h('strong', null, 'Revise sua anamnese'), h('small', null, 'Sua treinadora pediu para você completar algumas respostas.'))) : null,
       ativos.length ? grupos.map((g) => [
         g.rotina ? h('div', { class: 'rotina-aluno' }, h('strong', null, g.rotina.nome),
           g.rotina.inicio || g.rotina.fim ? h('small', null, icone('calendar', 14), ' ', periodoRotina(g.rotina)) : null) : null,
@@ -1472,6 +1541,7 @@ async function abaAnamnese(el, aluno, souT) {
   if (souT) {
     limpar(el, !a ? vazio('O aluno ainda não preencheu a anamnese.') : h('div', { class: 'cartao' },
       h('p', { class: 'muted' }, `Atualizada em ${dataBR(a.updated_at, true)}` + (a.consentimento ? ' · consentimento LGPD dado' : '')),
+      a.pedir_refazer ? h('p', { class: 'tag-revisao' }, '⏳ Revisão pedida — aguardando o aluno responder de novo') : null,
       h('dl', { class: 'respostas' }, PERGUNTAS.map((p) => [
         h('dt', null, p.r),
         h('dd', { class: resp[p.k] ? '' : 'muted' }, resp[p.k] || 'Não respondeu')]))));
@@ -1481,6 +1551,7 @@ async function abaAnamnese(el, aluno, souT) {
   const social = h('input', { value: aluno.nome_social || '' });
   const pron = h('input', { value: aluno.pronomes || '', list: 'lista-pronomes', placeholder: 'ex.: ela/dela' });
   const listaPron = h('datalist', { id: 'lista-pronomes' }, ['ela/dela', 'ele/dele', 'elu/delu', 'qualquer pronome'].map((p) => h('option', { value: p })));
+  const telAluno = h('input', { value: aluno.telefone || '', type: 'tel', inputmode: 'tel', autocomplete: 'tel', placeholder: '(14) 99999-9999' });
   const entradas = {};
   const campos = PERGUNTAS.map((p) => {
     const e = p.t === 'select'
@@ -1497,20 +1568,21 @@ async function abaAnamnese(el, aluno, souT) {
     const respostas = {};
     for (const k in entradas) respostas[k] = entradas[k].value.trim();
     acao(salvar, async () => {
-      await dados.atualizarPerfil(aluno.id, { nome: nome.value.trim(), nome_social: social.value.trim(), pronomes: pron.value.trim() });
+      await dados.atualizarPerfil(aluno.id, { nome: nome.value.trim(), nome_social: social.value.trim(), pronomes: pron.value.trim(), telefone: telAluno.value.trim() });
       await dados.salvarAnamnese(aluno.id, respostas, consent.checked);
-      Object.assign(eu, { nome: nome.value.trim(), nome_social: social.value.trim() || null, pronomes: pron.value.trim() || null });
+      Object.assign(eu, { nome: nome.value.trim(), nome_social: social.value.trim() || null, pronomes: pron.value.trim() || null, telefone: telAluno.value.trim() || null });
       aviso('Anamnese salva! Obrigada 💜');
       location.hash = '#/treinos';
     });
   } },
+    a && a.pedir_refazer ? h('div', { class: 'cartao alerta-cartao' }, icone('clipboard'), h('span', null, h('strong', null, 'Sua treinadora pediu uma revisão'), h('small', null, 'Confira e complete as respostas abaixo com calma, depois salve.'))) : null,
     h('p', { class: 'muted' }, 'Responda com calma. Só você e a sua treinadora veem estas respostas.'),
     a ? h('p', { class: 'muted pequeno-texto' }, `Última atualização: ${dataBR(a.updated_at, true)}`) : null,
     h('h2', { class: 'secao' }, 'Seus dados'),
     campo('Nome completo *', nome),
     h('div', { class: 'grade-campos' },
       campo('Nome social', social, 'Se preenchido, é como você aparece no app.'),
-      campo('Pronomes', pron)), listaPron,
+      campo('Pronomes', pron), campo('WhatsApp', telAluno, 'Para a sua treinadora falar com você.')), listaPron,
     h('h2', { class: 'secao' }, 'Sobre você e o treino'),
     campos,
     h('label', { class: 'consentimento' }, consent,

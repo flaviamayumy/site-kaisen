@@ -1086,3 +1086,18 @@ img.ampliavel:focus-visible { outline: 2px solid var(--red); outline-offset: 2px
   .grade-campos { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
 }
 @media screen and (min-width: 1700px) { .painel-geral { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+/* ---------- mensagem rápida ---------- */
+.cabecalho-aluno { flex-wrap: wrap; }
+.btn-contato { margin-left: auto; }
+@media (max-width: 520px) { .btn-contato { width: 100%; margin-left: 0; justify-content: center; } }
+.msg-dialogo { max-width: 520px; width: 100%; max-height: 92vh; overflow-y: auto; }
+.modelos-msg { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.check-linha { display: flex; gap: 8px; align-items: flex-start; font-size: .85rem; margin: -2px 0 10px; }
+.check-linha input { margin-top: 3px; accent-color: var(--red); }
+.msg-botoes { flex-wrap: wrap; }
+.msg-botoes .btn { flex: 1 1 200px; justify-content: center; }
+.btn-whats { background: #1f8f4e; border-color: #1f8f4e; }
+.btn-whats:hover { background: #25a35a; }
+.tag-revisao { display: inline-block; margin: 0 0 10px; padding: 5px 12px; border-radius: 999px; border: 1px solid #c9a227; color: #e8c65a; font-size: .8rem; }
+.msg-dialogo .modelos-msg { overflow: visible; flex-wrap: wrap; max-height: none; mask-image: none; -webkit-mask-image: none; padding-bottom: 0; }

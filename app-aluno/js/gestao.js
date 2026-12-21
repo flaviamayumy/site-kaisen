@@ -1,16 +1,16 @@
 // Gestão de alunos (só a treinadora): lista, ficha, pagamentos, saídas e painel.
-import { dados, hojeISO, traduzirErro } from './dados.js?v=26';
-import { h, limpar, icone, aviso, confirmar, acao, campo, dataBR, nomeExibicao, vazio, formulario, menuPontos, semAcento } from './ui.js?v=26';
+import { dados, hojeISO, traduzirErro } from './dados.js?v=27';
+import { h, limpar, icone, aviso, confirmar, acao, campo, dataBR, nomeExibicao, vazio, formulario, menuPontos, semAcento } from './ui.js?v=27';
 import {
   MESES_PLANO, NOMES_MES, REGRAS, diasEntre, somarDias, somarMeses, ativo, passagens, valorMensal, valorHora, mesesDeCasa,
-  vencimentoSugerido, proximoDepoisDePagar, calcular, alertas
-} from './metricas.js?v=26';
+  vencimentoSugerido, proximoDepoisDePagar, calcular, alertas, permuta
+} from './metricas.js?v=27';
 
 const OBJETIVOS = ['Emagrecimento', 'Hipertrofia', 'Força', 'Saúde e mobilidade', 'Performance esportiva', 'Reabilitação', 'Outro'];
 const CANAIS = ['Indicação', 'Instagram', 'Academia', 'Google', 'Site', 'Profissional de saúde', 'Outro'];
 const MOTIVOS = ['Preço', 'Conflito de horário', 'Mudou de cidade', 'Perdeu a motivação', 'Lesão ou saúde', 'Atingiu o objetivo', 'Trocou de personal', 'Motivos financeiros', 'Outro'];
 const FORMAS = ['Pix', 'Cartão', 'Transferência', 'Dinheiro', 'Outro'];
-const PLANOS = [['mensal', 'Mensal'], ['bimestral', 'Bimestral'], ['trimestral', 'Trimestral'], ['semestral', 'Semestral']];
+const PLANOS = [['mensal', 'Mensal'], ['bimestral', 'Bimestral'], ['trimestral', 'Trimestral'], ['semestral', 'Semestral'], ['permuta', 'Permuta (não paga)']];
 const NOME_PLANO = Object.fromEntries(PLANOS);
 const NOME_MOD = { presencial: 'Presencial', online: 'Online' };
 
@@ -145,6 +145,7 @@ export function criarGestao({ pagina, girando, app, primeiroNome }) {
   function situacao(a, hoje) {
     if (!ativo(a, hoje)) return h('span', { class: 'badge neutro' }, 'Ex-aluno');
     if (a.dupla_pagante) return null;
+    if (permuta(a)) return h('span', { class: 'badge neutro' }, 'Permuta');
     if (!a.valor || !a.proximo_vencimento) return h('span', { class: 'badge pendente' }, 'Completar ficha');
     if (a.proximo_vencimento < hoje) return h('span', { class: 'badge atraso' }, 'Atrasado');
     return null;
@@ -223,7 +224,7 @@ export function criarGestao({ pagina, girando, app, primeiroNome }) {
     const dupla = h('select', null, h('option', { value: '' }, 'Não é dupla'), livres.map((x) => h('option', { value: x.id, selected: !!(a.par && a.par.id === x.id) }, x.exibir)));
     const pagador = segmento([['eu', 'Este aluno'], ['par', 'A outra pessoa']], a.dupla_pagante ? 'par' : 'eu', () => ajustar(), 'Quem paga pela dupla');
     const mod = segmento([['presencial', 'Presencial'], ['online', 'Online']], a.modalidade || 'presencial', (v) => {
-      if (!a.valor) plano.value = v === 'online' ? 'trimestral' : 'mensal';
+      if (!a.valor && plano.value !== 'permuta') plano.value = v === 'online' ? 'trimestral' : 'mensal';
       ajustar();
     }, 'Modalidade');
 
@@ -231,7 +232,9 @@ export function criarGestao({ pagina, girando, app, primeiroNome }) {
     const cPag = h('div', { class: 'campo' }, h('span', { class: 'rotulo' }, 'Quem paga pela dupla'), pagador.el);
     const cValor = campo('Valor do plano (R$)', valor), porMes = h('small', { class: 'dica' });
     cValor.append(porMes);
-    const cobranca = h('div', { class: 'grade-campos' }, campo('Plano', plano), cValor, campo('Próximo vencimento', venc));
+    const cVenc = campo('Próximo vencimento', venc);
+    const cobranca = h('div', { class: 'grade-campos' }, campo('Plano', plano), cValor, cVenc);
+    const avisoPermuta = h('p', { class: 'muted pequeno-texto' }, 'Permuta: a pessoa treina sem pagar. Não aparece como atrasada nem entra na receita.');
     const semCobranca = h('p', { class: 'muted pequeno-texto' }, 'O valor fica na ficha de quem paga, para a receita não contar duas vezes.');
     const pagaOutro = () => mod.valor === 'presencial' && dupla.value && pagador.valor === 'par';
     let vencManual = !!a.proximo_vencimento;
@@ -241,6 +244,8 @@ export function criarGestao({ pagina, girando, app, primeiroNome }) {
       cIndicado.hidden = canal.value !== 'Indicação';
       cMin.hidden = !pres; cDupla.hidden = !pres; cPag.hidden = !pres || !dupla.value;
       cobranca.hidden = pagaOutro(); semCobranca.hidden = !pagaOutro();
+      const pm = plano.value === 'permuta';
+      cValor.hidden = pm; cVenc.hidden = pm; avisoPermuta.hidden = !pm || pagaOutro();
       const v = lerValor(valor.value), m = MESES_PLANO[plano.value];
       porMes.textContent = (v && m > 1 ? `${reais(v / m)} por mês. ` : '') + (pres && dupla.value ? 'Total das duas pessoas.' : m > 1 ? 'Valor total do plano.' : '');
       if (!vencManual && inicio.value && !a.saida) venc.value = vencimentoSugerido(inicio.value, plano.value, hoje);
@@ -256,23 +261,24 @@ export function criarGestao({ pagina, girando, app, primeiroNome }) {
           campo('Aluno desde *', inicio), campo('Como conheceu você', canal), campo('Objetivo', objetivo)), cIndicado, nomes,
         h('h3', { class: 'grupo' }, 'Treino'),
         h('div', { class: 'grade-campos' }, campo('Vezes por semana', vezes), cMin, cDupla), cPag,
-        h('h3', { class: 'grupo' }, 'Cobrança'), cobranca, semCobranca,
+        h('h3', { class: 'grupo' }, 'Cobrança'), cobranca, avisoPermuta, semCobranca,
         campo('Observações', obs)],
       validar: () => {
         if (!nome.value.trim()) return 'Preencha o nome.';
         if (!inicio.value) return 'Preencha desde quando é aluno.';
         if (a.saida && inicio.value > a.saida) return 'A entrada não pode ser depois da saída.';
-        if (!pagaOutro() && Number.isNaN(lerValor(valor.value))) return 'O valor não parece certo. Escreva só números, como 900 ou 1.440,00.';
+        if (!pagaOutro() && plano.value !== 'permuta' && Number.isNaN(lerValor(valor.value))) return 'O valor não parece certo. Escreva só números, como 900 ou 1.440,00.';
         if (email.value && !email.checkValidity()) return 'O e-mail não parece certo.';
         return null;
       },
       salvar: async () => {
         const pres = mod.valor === 'presencial', v = lerValor(valor.value);
-        const subiu = !novo && a.valor && v && v / MESES_PLANO[plano.value] > valorMensal({ ...a, dupla_pagante: null });
+        const subiu = !novo && plano.value !== 'permuta' && a.valor && v && v / MESES_PLANO[plano.value] > valorMensal({ ...a, dupla_pagante: null });
         const campos = { id: a.id, perfil_id: a.perfil_id, nome: nome.value.trim(), modalidade: mod.valor, telefone: telefone.value.trim(), email: email.value.trim().toLowerCase(),
           nascimento: nasc.value, inicio: inicio.value, objetivo: objetivo.value, canal: canal.value, indicado_por: canal.value === 'Indicação' ? indicado.value.trim() : '',
           vezes_semana: vezes.value ? Number(vezes.value) : null, minutos: pres && minutos.value ? Number(minutos.value) : null, observacoes: obs.value.trim() };
-        if (!pagaOutro()) Object.assign(campos, { plano: plano.value, valor: v, proximo_vencimento: venc.value }, subiu ? { ultimo_reajuste: hoje } : {});
+        if (!pagaOutro() && plano.value === 'permuta') Object.assign(campos, { plano: 'permuta', valor: null, proximo_vencimento: null });
+        else if (!pagaOutro()) Object.assign(campos, { plano: plano.value, valor: v, proximo_vencimento: venc.value }, subiu ? { ultimo_reajuste: hoje } : {});
         else Object.assign(campos, { valor: null, proximo_vencimento: null });
         const salvo = await dados.salvarFicha(campos);
         a.id = salvo.id; // se a próxima etapa falhar, salvar de novo não duplica o aluno
@@ -418,11 +424,12 @@ export function criarGestao({ pagina, girando, app, primeiroNome }) {
     const pagar = h('button', { type: 'button', class: 'btn pequeno', onclick: faz(async (x) => { const ok = await dialogoPagamento(x); if (ok) aviso('Pagamento registrado!'); return ok; }) }, 'Registrar pagamento');
     const dinheiro = h('div', { class: 'cartao' }, h('h2', null, 'Pagamentos'),
       a.dupla_pagante ? h('p', { class: 'muted' }, 'Quem paga pela dupla é ', h('a', { href: linkFicha(a.par) }, a.par.exibir), '.')
+        : permuta(a) ? h('p', { class: 'muted' }, h('span', { class: 'badge neutro' }, 'Permuta'), ' Esta pessoa treina sem pagar. Não entra em cobranças, atrasos nem na receita.')
         : h('dl', { class: 'ges-dados' },
           linha('Plano', a.valor ? `${NOME_PLANO[a.plano]} · ${reais(Number(a.valor))}${MESES_PLANO[a.plano] > 1 ? ` (${reais(valorMensal(a))} por mês)` : ''}${a.par ? ' pela dupla' : ''}` : 'Sem valor cadastrado', a.valor ? '' : 'alerta-texto'),
           at ? linha(a.plano === 'mensal' ? 'Próximo vencimento' : 'Plano vai até', a.proximo_vencimento && `${dataBR(a.proximo_vencimento)}${a.proximo_vencimento < hoje ? ` · atrasado há ${plural(diasEntre(a.proximo_vencimento, hoje), 'dia', 'dias')}` : ''}`, a.proximo_vencimento < hoje ? 'alerta-texto' : '') : null,
           linha('Valor por hora', porHora && reais(porHora)), linha('Último reajuste', dataBR(a.ultimo_reajuste)), linha('Total pago', total ? reais(total) : null)),
-      a.dupla_pagante ? null : h('div', { class: 'linha-botoes' }, pagar), pagamentos.length ? historicoPag : null);
+      a.dupla_pagante || permuta(a) ? null : h('div', { class: 'linha-botoes' }, pagar), pagamentos.length ? historicoPag : null);
 
     // histórico trazido do MFit: fica guardado até o aluno ganhar acesso ao app
     const doMfit = mfit && !mfit.aplicado_em && (mfit.n_rotinas || mfit.n_feitos) ? h('div', { class: 'cartao' }, h('h2', null, 'Treinos do MFit'),

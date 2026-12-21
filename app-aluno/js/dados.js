@@ -1,7 +1,7 @@
 // Camada de dados: Supabase (de verdade) ou demonstração (dados no próprio aparelho).
 // As telas usam apenas o objeto `dados` exportado aqui.
 
-import { somarMeses, somarDias } from './metricas.js?v=26';
+import { somarMeses, somarDias } from './metricas.js?v=27';
 
 const CFG = window.APP_CONFIG || {};
 export const MODO_DEMO = !(CFG.supabaseUrl && CFG.supabaseAnonKey);
@@ -217,7 +217,7 @@ function criarDemo() {
       const d = ler();
       if (!podeVer(d, id)) throw new Error('Você não tem permissão para fazer isso.');
       const p = d.profiles.find((x) => x.id === id);
-      ['nome', 'nome_social', 'pronomes'].forEach((k) => { if (k in campos) p[k] = campos[k] || (k === 'nome' ? '' : null); });
+      ['nome', 'nome_social', 'pronomes', 'telefone'].forEach((k) => { if (k in campos) p[k] = campos[k] || (k === 'nome' ? '' : null); });
       gravar(d);
     },
     async listarAlunos() {
@@ -283,10 +283,14 @@ function criarDemo() {
     async salvarAnamnese(alunoId, respostas, consentimento) {
       const d = ler();
       if (!podeVer(d, alunoId)) throw new Error('Você não tem permissão para fazer isso.');
-      const reg = { aluno_id: alunoId, respostas, consentimento, updated_at: agora() };
+      const reg = { aluno_id: alunoId, respostas, consentimento, pedir_refazer: false, updated_at: agora() };
       const i = d.anamneses.findIndex((a) => a.aluno_id === alunoId);
       if (i >= 0) d.anamneses[i] = reg; else d.anamneses.push(reg);
       gravar(d);
+    },
+    async pedirRefazerAnamnese(alunoId) {
+      const d = ler(); exigirTreinadora(d);
+      const a = d.anamneses.find((x) => x.aluno_id === alunoId); if (a) { a.pedir_refazer = true; gravar(d); }
     },
 
     async listarTreinos(alunoId) {
@@ -573,7 +577,7 @@ function criarSupabase() {
     async perfil(id) { return r(sb.from('profiles').select('*').eq('id', id).maybeSingle()); },
     async atualizarPerfil(id, campos) {
       const ok = {};
-      ['nome', 'nome_social', 'pronomes'].forEach((k) => { if (k in campos) ok[k] = campos[k] || (k === 'nome' ? '' : null); });
+      ['nome', 'nome_social', 'pronomes', 'telefone'].forEach((k) => { if (k in campos) ok[k] = campos[k] || (k === 'nome' ? '' : null); });
       await r(sb.from('profiles').update(ok).eq('id', id));
     },
     async listarAlunos() { return r(sb.from('profiles').select('*').eq('papel', 'aluno')); },
@@ -630,7 +634,10 @@ function criarSupabase() {
 
     async obterAnamnese(alunoId) { return r(sb.from('anamneses').select('*').eq('aluno_id', alunoId).maybeSingle()); },
     async salvarAnamnese(alunoId, respostas, consentimento) {
-      await r(sb.from('anamneses').upsert({ aluno_id: alunoId, respostas, consentimento, updated_at: agora() }));
+      await r(sb.from('anamneses').upsert({ aluno_id: alunoId, respostas, consentimento, pedir_refazer: false, updated_at: agora() }));
+    },
+    async pedirRefazerAnamnese(alunoId) {
+      await r(sb.from('anamneses').update({ pedir_refazer: true }).eq('aluno_id', alunoId));
     },
 
     async listarTreinos(alunoId) {
