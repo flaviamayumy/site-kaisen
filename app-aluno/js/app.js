@@ -1,10 +1,10 @@
 // KAISEN · Área do aluno — login, área da treinadora e as abas do aluno.
-import { dados, MODO_DEMO, hojeISO, traduzirErro, blocosDe, duplicarRotina, treinoAtual } from './dados.js?v=33';
+import { dados, MODO_DEMO, hojeISO, traduzirErro, blocosDe, duplicarRotina, treinoAtual } from './dados.js?v=34';
 import {
   h, limpar, icone, aviso, confirmar, acao, campo, dataBR, videoYoutube, idYoutube, nomeExibicao, vazio,
   videoPlayer, temVideo, janela, miniaturaVideo, ehArquivoVideo, escolherExercicio, formulario, menuPontos, autocompletar, filtrar, graficoLinha, fotosAmpliaveis, editarFoto, semAcento
-} from './ui.js?v=33';
-import { criarGestao } from './gestao.js?v=33';
+} from './ui.js?v=34';
+import { criarGestao } from './gestao.js?v=34';
 
 const CFG = window.APP_CONFIG || {};
 const app = document.getElementById('app');
@@ -43,6 +43,11 @@ const NOME_ANGULO = { ...Object.fromEntries(ANGULOS), outra: 'Outra' };
 const ABAS = [['treinos', 'Treinos', 'dumbbell'], ['checkin', 'Check-in', 'calendar'], ['evolucao', 'Evolução', 'chart'], ['fotos', 'Fotos', 'camera'], ['perfil', 'Perfil', 'user']];
 // Interessado (conta sem plano): só boas-vindas e perfil, até a treinadora tocar em "Tornar aluno". O banco bloqueia o resto.
 const ABAS_INTERESSADO = [['treinos', 'Início', 'home'], ['perfil', 'Perfil', 'user']];
+const TEASER = { // abas trancadas: aparecem apagadas e, ao tocar, contam o que a pessoa ganha com o plano
+  checkin: 'Com um plano ativo, você marca cada treino e a Flávia acompanha.',
+  evolucao: 'Com um plano ativo, você vê suas cargas e medidas evoluindo aqui.',
+  fotos: 'Com um plano ativo, você compara suas fotos de antes e depois aqui.'
+};
 const abasDoAluno = () => (eu && eu.papel === 'aluno' && interessado() ? ABAS_INTERESSADO : ABAS);
 const ABAS_T = [...ABAS.filter(([a]) => a !== 'perfil' && a !== 'evolucao'), ['anamnese', 'Anamnese', 'clipboard'], ['evolucao', 'Evolução', 'fire'], ['ficha', 'Ficha', 'user']];
 
@@ -295,9 +300,13 @@ function navAluno() {
   const atual = (location.hash.slice(2).split('/')[0]) || 'treinos';
   const ativo = atual === 'treino' ? 'treinos' : atual === 'anamnese' ? 'perfil' : atual;
   return h('nav', { class: 'abas', 'aria-label': 'Abas' },
-    abasDoAluno().map(([rota, rotulo, ic]) => h('a', {
-      href: '#/' + rota, class: 'aba' + (ativo === rota ? ' ativa' : ''), 'aria-current': ativo === rota ? 'page' : false
-    }, icone(ic), h('span', null, rotulo))));
+    (abasDoAluno() === ABAS ? ABAS : [ABAS_INTERESSADO[0], ...ABAS.filter(([a]) => TEASER[a]), ABAS_INTERESSADO[1]]).map(([rota, rotulo, ic]) =>
+      abasDoAluno() !== ABAS && TEASER[rota]
+        ? h('button', { type: 'button', class: 'aba trancada', 'aria-disabled': 'true', 'aria-label': `${rotulo}, disponível com um plano ativo`, onclick: () => aviso(TEASER[rota], 'info') },
+          icone(ic), h('span', null, rotulo), h('span', { class: 'cadeado' }, icone('cadeado', 12)))
+        : h('a', {
+          href: '#/' + rota, class: 'aba' + (ativo === rota ? ' ativa' : ''), 'aria-current': ativo === rota ? 'page' : false
+        }, icone(ic), h('span', null, rotulo))));
 }
 
 function navTreinadora() {

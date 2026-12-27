@@ -1,5 +1,5 @@
 // Pequenas ferramentas de interface (sem bibliotecas externas).
-import { traduzirErro } from './dados.js?v=33';
+import { traduzirErro } from './dados.js?v=34';
 
 // h('div', {class:'x', onclick: fn}, 'texto', outroElemento)
 // Textos sempre viram textContent — protege contra código malicioso.
@@ -36,6 +36,7 @@ export function limpar(el, ...filhos) {
 
 // Ícones simples em SVG (traço)
 const ICONES = {
+  cadeado: 'M6 11h12v10H6zM8 11V7a4 4 0 018 0v4',
   home: 'M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10',
   users: 'M16 19v-1a4 4 0 00-4-4H6a4 4 0 00-4 4v1M9 10a4 4 0 100-8 4 4 0 000 8M22 19v-1a4 4 0 00-3-3.9M16 2.1a4 4 0 010 7.8',
   dumbbell: 'M6 7v10M18 7v10M3 9v6M21 9v6M6 12h12',
