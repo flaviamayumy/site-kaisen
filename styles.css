@@ -1069,8 +1069,8 @@ body.dlg-open { overflow: hidden; }
 }
 
 /* logo horizontal no menu */
-.brand__logo { display: block; height: 64px; width: auto; }
-@media (max-width: 900px) { .brand__logo { height: 44px; } }
+.brand__mark { display: block; width: 40px; height: 40px; flex: none; }
+@media (max-width: 900px) { .brand__mark { width: 34px; height: 34px; } .brand__name { font-size: 1.45rem; } }
 
 /* A Consultoria: versão enxuta e mais visual */
 .split--short .split__main .lead { font-size: 1.35rem; line-height: 1.45; margin: 1.2rem 0 1.6rem; }
