@@ -1,10 +1,10 @@
 // KAISEN · Área do aluno — login, área da treinadora e as abas do aluno.
-import { dados, MODO_DEMO, hojeISO, traduzirErro, blocosDe, duplicarRotina, treinoAtual } from './dados.js?v=28';
+import { dados, MODO_DEMO, hojeISO, traduzirErro, blocosDe, duplicarRotina, treinoAtual } from './dados.js?v=29';
 import {
   h, limpar, icone, aviso, confirmar, acao, campo, dataBR, videoYoutube, idYoutube, nomeExibicao, vazio,
   videoPlayer, temVideo, miniaturaVideo, ehArquivoVideo, escolherExercicio, formulario, menuPontos, autocompletar, filtrar, fotosAmpliaveis, editarFoto, semAcento
-} from './ui.js?v=28';
-import { criarGestao } from './gestao.js?v=28';
+} from './ui.js?v=29';
+import { criarGestao } from './gestao.js?v=29';
 
 const CFG = window.APP_CONFIG || {};
 const app = document.getElementById('app');
@@ -148,22 +148,18 @@ function telaLogin(avisoOk) {
 // Voltar do Google com o botão "voltar" do celular traz a tela congelada, com o botão desligado
 window.addEventListener('pageshow', (e) => { if (e.persisted) document.querySelectorAll('.btn-google').forEach((b) => { b.disabled = false; }); });
 
-// Entrou com o Google, mas o e-mail não é o de nenhum aluno (ou há dúvida): a treinadora decide
+// Caso raro: o aluno com este e-mail já tem outra conta, então não criamos um aluno repetido
 function telaAguardando(perfil) {
-  document.body.className = '';
-  const texto = encodeURIComponent(`Oi, Flávia! Entrei no app Kaisen com o Google usando o e-mail ${perfil.email}. Pode liberar o meu acesso?`);
   const trocar = h('button', { class: 'btn secundario largo', type: 'button' }, 'Entrar com outra conta');
   trocar.addEventListener('click', () => carregando(trocar, async () => { await dados.sair(); eu = null; telaLogin(); }));
-  const verificar = h('button', { class: 'link', type: 'button', style: 'display:block' }, 'Já fui liberado, verificar de novo');
+  const verificar = h('button', { class: 'link', type: 'button', style: 'display:block' }, 'Verificar de novo');
   verificar.addEventListener('click', () => carregando(verificar, async () => {
     eu = null; await render();
-    if (verificar.isConnected || document.querySelector('.tela-aguardando')) aviso('O acesso ainda não foi liberado.');
+    if (verificar.isConnected || document.querySelector('.tela-aguardando')) aviso('Esta conta ainda não está ligada a um aluno.');
   }));
-  telaEntrada(h('div', { class: 'cartao entrada-cartao tela-aguardando' }, h('h2', null, 'Falta liberar o seu acesso'),
-    h('p', { class: 'sub' }, 'Você entrou como ', h('b', null, perfil.email), ', mas esse e-mail não está ligado a nenhum aluno.'),
-    h('p', { class: 'sub' }, 'Já treina com a Flávia e usa outro e-mail? Entre com ele, ou avise para ela ligar esta conta à sua ficha. Você não perde nenhum treino.'),
-    h('div', { class: 'aguardando-botoes' },
-      h('a', { class: 'btn largo', target: '_blank', rel: 'noopener', href: `https://wa.me/${WHATS_TREINADORA}?text=${texto}` }, 'Avisar a Flávia no WhatsApp'), trocar), verificar));
+  telaEntrada(h('div', { class: 'cartao entrada-cartao tela-aguardando' }, h('h2', null, 'Você já tem outra conta'),
+    h('p', { class: 'sub' }, 'O aluno com o e-mail ', h('b', null, perfil.email), ' já usa o app com outro e-mail. Entre com ele para ver os seus treinos.'),
+    h('div', { class: 'aguardando-botoes' }, trocar), verificar));
 }
 
 // O e-mail automático do Supabase sai em inglês, então o aluno pede o link à treinadora

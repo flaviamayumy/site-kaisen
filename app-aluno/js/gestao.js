@@ -1,10 +1,10 @@
 // Gestão de alunos (só a treinadora): lista, ficha, pagamentos, saídas e painel.
-import { dados, hojeISO, traduzirErro } from './dados.js?v=28';
-import { h, limpar, icone, aviso, confirmar, acao, campo, dataBR, nomeExibicao, vazio, formulario, menuPontos, semAcento } from './ui.js?v=28';
+import { dados, hojeISO, traduzirErro } from './dados.js?v=29';
+import { h, limpar, icone, aviso, confirmar, acao, campo, dataBR, nomeExibicao, vazio, formulario, menuPontos, semAcento } from './ui.js?v=29';
 import {
   MESES_PLANO, NOMES_MES, REGRAS, diasEntre, somarDias, somarMeses, ativo, passagens, valorMensal, valorHora, mesesDeCasa,
   vencimentoSugerido, proximoDepoisDePagar, calcular, alertas, permuta
-} from './metricas.js?v=28';
+} from './metricas.js?v=29';
 
 const OBJETIVOS = ['Emagrecimento', 'Hipertrofia', 'Força', 'Saúde e mobilidade', 'Performance esportiva', 'Reabilitação', 'Outro'];
 const CANAIS = ['Indicação', 'Instagram', 'Academia', 'Google', 'Site', 'Profissional de saúde', 'Outro'];
@@ -204,10 +204,10 @@ export function criarGestao({ pagina, girando, app, primeiroNome }) {
     desenhar();
   }
 
-  // ---------- contas criadas com o Google que não bateram com nenhuma ficha ----------
+  // ---------- contas criadas com o Google cujo aluno já tem outra conta ----------
   function blocoAguardando(contas, alunos, recarregar) {
-    return h('section', { class: 'cartao contas-novas' }, h('h2', null, 'Contas novas aguardando'),
-      h('p', { class: 'muted' }, 'Entraram com o Google usando um e-mail que não está em nenhuma ficha livre. Enquanto você não resolver, não veem nada.'),
+    return h('section', { class: 'cartao contas-novas' }, h('h2', null, 'Contas repetidas'),
+      h('p', { class: 'muted' }, 'O e-mail do Google é o de um aluno que já usa o app com outra conta. Escolha o aluno para juntar as duas.'),
       contas.map((c) => {
         const cadastrar = async () => {
           const f = await dialogoFicha({ ...c, email: c.email, historico: [] }, alunos);
