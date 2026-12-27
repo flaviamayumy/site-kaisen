@@ -1169,3 +1169,9 @@ body.dlg-open { overflow: hidden; }
 
 /* Página não encontrada */
 .erro { min-height: 100svh; display: grid; align-items: center; border-bottom: 0; }
+
+/* política de privacidade */
+.privacidade h2 { margin: 2.4rem 0 .8rem; font-family: var(--cond); font-weight: 500; font-size: 1.25rem; letter-spacing: .06em; text-transform: uppercase; }
+.privacidade h2:first-child { margin-top: 0; }
+.privacidade a { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
+.footer__copy a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
