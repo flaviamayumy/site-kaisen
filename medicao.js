@@ -1,7 +1,7 @@
 // Medição de visitas e cliques (Umami Cloud, sem cookies).
 // O Website ID não é senha. Enquanto estiver vazio, nada é medido.
 (() => {
-  const WEBSITE_ID = '';
+  const WEBSITE_ID = 'e31b2ae7-6da1-48b4-ac6c-f35fa23f84e6';
   if (!WEBSITE_ID) return;
 
   const s = document.createElement('script');
