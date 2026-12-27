@@ -1,7 +1,7 @@
 // Camada de dados: Supabase (de verdade) ou demonstração (dados no próprio aparelho).
 // As telas usam apenas o objeto `dados` exportado aqui.
 
-import { somarMeses, somarDias } from './metricas.js?v=29';
+import { somarMeses, somarDias } from './metricas.js?v=30';
 
 const CFG = window.APP_CONFIG || {};
 export const MODO_DEMO = !(CFG.supabaseUrl && CFG.supabaseAnonKey);

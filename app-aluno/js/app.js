@@ -1,10 +1,10 @@
 // KAISEN · Área do aluno — login, área da treinadora e as abas do aluno.
-import { dados, MODO_DEMO, hojeISO, traduzirErro, blocosDe, duplicarRotina, treinoAtual } from './dados.js?v=29';
+import { dados, MODO_DEMO, hojeISO, traduzirErro, blocosDe, duplicarRotina, treinoAtual } from './dados.js?v=30';
 import {
   h, limpar, icone, aviso, confirmar, acao, campo, dataBR, videoYoutube, idYoutube, nomeExibicao, vazio,
   videoPlayer, temVideo, miniaturaVideo, ehArquivoVideo, escolherExercicio, formulario, menuPontos, autocompletar, filtrar, fotosAmpliaveis, editarFoto, semAcento
-} from './ui.js?v=29';
-import { criarGestao } from './gestao.js?v=29';
+} from './ui.js?v=30';
+import { criarGestao } from './gestao.js?v=30';
 
 const CFG = window.APP_CONFIG || {};
 const app = document.getElementById('app');
@@ -125,7 +125,7 @@ function telaLogin(avisoOk) {
   const blocoGoogle = h('div', { class: 'bloco-google', hidden: true });
   telaEntrada(
     h('div', { class: 'cartao entrada-cartao' }, h('h2', null, 'Entrar'),
-      blocoGoogle, h('p', { class: 'sub' }, 'Use o e-mail e a senha que você criou no convite da sua treinadora.'), form),
+      h('p', { class: 'sub' }, 'Use o e-mail e a senha que você criou no convite da sua treinadora.'), form, blocoGoogle),
     MODO_DEMO ? h('p', { class: 'aviso-demo' }, 'Modo demonstração. Teste com ', h('b', null, 'aluno@demo.com'), ' ou ',
       h('b', null, 'treinadora@demo.com'), ', senha ', h('b', null, 'demo123'), '.') : null);
   if (avisoOk) msg(caixa, avisoOk, 'ok');
@@ -138,9 +138,8 @@ function telaLogin(avisoOk) {
       google.disabled = true; msg(caixa, '');
       try { await dados.entrarComGoogle(); } catch (err) { console.error(err); google.disabled = false; msg(caixa, traduzirErro(err)); }
     });
-    limpar(blocoGoogle, google,
-      h('small', { class: 'dica' }, 'Primeira vez aqui? O mesmo botão cria a sua conta. Se você já é aluno, escolha o e-mail que passou para a Flávia.'),
-      h('div', { class: 'ou' }, h('span', null, 'ou')));
+    limpar(blocoGoogle, h('div', { class: 'ou' }, h('span', null, 'ou')), google,
+      h('small', { class: 'dica' }, 'Primeira vez aqui? O mesmo botão cria a sua conta. Se você já é aluno, escolha o e-mail que passou para a Flávia.'));
     blocoGoogle.hidden = false;
   });
 }
