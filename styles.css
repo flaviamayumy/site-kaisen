@@ -443,7 +443,7 @@ strong { font-weight: 600; color: #fff; }
 .includes { margin-top: 5rem; }
 .includes ul {
   list-style: none; padding: 0; margin: 1.6rem 0 0;
-  display: grid; grid-template-columns: repeat(7, 1fr);
+  display: grid; grid-template-columns: repeat(6, 1fr);
 }
 .includes li {
   display: flex; flex-direction: column; align-items: center; gap: .7rem; text-align: center;
@@ -453,7 +453,7 @@ strong { font-weight: 600; color: #fff; }
 .includes li:first-child { border-left: 0; }
 .includes svg { width: 32px; height: 32px; color: var(--red); }
 @media (max-width: 900px) {
-  .includes ul { grid-template-columns: repeat(4, 1fr); row-gap: 1.4rem; }
+  .includes ul { grid-template-columns: repeat(3, 1fr); row-gap: 1.4rem; }
   .includes li { border-left: 0; }
 }
 @media (max-width: 520px) { .includes ul { grid-template-columns: repeat(2, 1fr); } }
@@ -729,7 +729,7 @@ strong { font-weight: 600; color: #fff; }
 }
 .pdlg__week ol {
   list-style: none; margin: 0; padding: 0; position: relative;
-  display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px;
+  display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px;
 }
 .pdlg__week ol::before {
   content: ""; position: absolute; left: 7%; right: 7%; bottom: 15px; height: 2px;
@@ -1144,3 +1144,24 @@ body.dlg-open { overflow: hidden; }
   .nav__aluno-full { display: none; }
   .nav__aluno-short { display: inline; }
 }
+
+/* Planos: um botão principal e as formas à vista menores */
+.plan__ou { margin: .3rem 0 -.2rem; font-size: .85rem; color: var(--muted); }
+.plan__alt { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.plan__alt--um { grid-template-columns: 1fr; }
+.btn--alt { padding-top: .6em; padding-bottom: .6em; font-size: .85rem; text-align: left; }
+.btn--alt small { display: block; font-size: .8rem; letter-spacing: .04em; color: var(--muted); }
+
+/* App do aluno (início) */
+.telas { list-style: none; margin: 0 auto; padding: 0; max-width: 940px; display: grid; grid-template-columns: repeat(3, 1fr); gap: clamp(20px, 4vw, 48px); text-align: center; }
+.tela img { display: block; width: 100%; max-width: 260px; height: auto; margin: 0 auto 1.4rem; border-radius: 26px; border: 5px solid #262222; box-shadow: 0 30px 70px -30px var(--red-glow); }
+.tela h3 { margin: 0 0 .4rem; font-family: var(--cond); font-weight: 500; text-transform: uppercase; letter-spacing: .1em; font-size: 1.12rem; }
+.tela p { margin: 0 auto; max-width: 30ch; color: #c4bfbc; font-size: .95rem; }
+.telas__nota { margin: 2rem 0 0; text-align: center; font-size: .85rem; color: var(--muted); }
+@media (max-width: 700px) {
+  .telas { display: flex; gap: 18px; overflow-x: auto; scroll-snap-type: x mandatory; margin-inline: -16px; padding: 0 16px 10px; }
+  .tela { flex: 0 0 72%; scroll-snap-align: center; }
+}
+
+/* Página não encontrada */
+.erro { min-height: 100svh; display: grid; align-items: center; border-bottom: 0; }
