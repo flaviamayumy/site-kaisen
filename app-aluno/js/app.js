@@ -458,7 +458,7 @@ async function mensagemAluno(aluno, aoMudar) {
   const texto = h('textarea', { rows: 7 });
   texto.value = modelo[1](nome);
   const pedir = h('input', { type: 'checkbox', checked: true });
-  const linhaPedir = h('label', { class: 'check-linha' }, pedir, h('span', null, 'Liberar a anamnese para o aluno editar e mostrar um aviso no app'));
+  const linhaPedir = h('label', { class: 'check-linha' }, pedir, h('span', null, 'Mostrar um aviso no app pedindo a revisão da anamnese'));
   const chips = h('div', { class: 'chips modelos-msg' }, MODELOS_MSG.map((m, i) => {
     const b = h('button', { type: 'button', class: 'chip' + (i === 0 ? ' ativo' : '') }, m[0]);
     b.addEventListener('click', () => {
@@ -1589,7 +1589,7 @@ async function abaPerfil(el, aluno) {
   desenharCab();
   const situacao = !a ? 'Ainda não preenchida. Toque para responder.'
     : a.pedir_refazer ? 'Sua treinadora pediu uma revisão. Toque para completar.'
-      : `Respondida em ${dataBR(a.updated_at, true)}. Toque para ver.`;
+      : `Respondida em ${dataBR(a.updated_at, true)}. Toque para ver ou atualizar.`;
   limpar(el, cab,
     h('form', { class: 'cartao form', onsubmit: (e) => {
       e.preventDefault();
@@ -1613,10 +1613,10 @@ async function abaPerfil(el, aluno) {
 }
 
 // ---------------------------------------------------------------------
-// ANAMNESE: ponto de partida do treino. O aluno responde uma vez; depois fica
-// só para leitura, até a treinadora pedir uma revisão.
+// ANAMNESE: ponto de partida do treino. Depois de enviada, abre
+// para leitura, e o aluno pode atualizar e enviar de novo quando quiser.
 // ---------------------------------------------------------------------
-async function abaAnamnese(el, aluno, souT) {
+async function abaAnamnese(el, aluno, souT, editando = false) {
   const a = await dados.obterAnamnese(aluno.id);
   const resp = (a && a.respostas) || {};
   const respostasDadas = () => h('dl', { class: 'respostas' }, PERGUNTAS.map((p) => [
@@ -1629,12 +1629,15 @@ async function abaAnamnese(el, aluno, souT) {
       respostasDadas()));
     return;
   }
-  if (a && !a.pedir_refazer) {
-    const texto = encodeURIComponent('Oi, Flávia! Preciso atualizar uma informação da minha anamnese.');
+  if (a && !a.pedir_refazer && !editando) {
+    const atualizar = h('button', { class: 'btn largo', type: 'button' }, 'Atualizar anamnese');
+    atualizar.addEventListener('click', () => acao(atualizar, async () => {
+      await abaAnamnese(el, aluno, souT, true);
+      window.scrollTo(0, 0);
+    }));
     limpar(el, h('div', { class: 'cartao' },
-      h('p', { class: 'muted' }, `Respondida em ${dataBR(a.updated_at, true)}. Estas respostas foram o ponto de partida do seu treino.`),
-      h('p', { class: 'muted' }, 'Mudou algo importante, como uma lesão ou um medicamento? ',
-        h('a', { target: '_blank', rel: 'noopener', href: `https://wa.me/${WHATS_TREINADORA}?text=${texto}` }, 'Avise a sua treinadora'), '.'),
+      h('p', { class: 'muted' }, `Respondida em ${dataBR(a.updated_at, true)}. Mudou alguma coisa ou quer corrigir uma resposta? Atualize e envie de novo quando quiser.`),
+      atualizar,
       respostasDadas()));
     return;
   }
@@ -1647,23 +1650,25 @@ async function abaAnamnese(el, aluno, souT) {
     return campo(p.r + (p.obrig ? ' *' : ''), e, p.dica);
   });
   const consent = h('input', { type: 'checkbox', checked: !!(a && a.consentimento), required: true });
-  const salvar = h('button', { class: 'btn largo', type: 'submit' }, 'Enviar anamnese');
+  const salvar = h('button', { class: 'btn largo', type: 'submit' }, a ? 'Enviar anamnese atualizada' : 'Enviar anamnese');
+  const cancelar = editando ? h('button', { class: 'btn secundario largo', type: 'button', onclick: () => { abaAnamnese(el, aluno, souT); window.scrollTo(0, 0); } }, 'Cancelar') : null;
   limpar(el, h('form', { class: 'cartao form form-anamnese', onsubmit: (e) => {
     e.preventDefault();
     const respostas = {};
     for (const k in entradas) respostas[k] = entradas[k].value.trim();
     acao(salvar, async () => {
       await dados.salvarAnamnese(aluno.id, respostas, consent.checked);
-      aviso('Anamnese enviada! Obrigada 💜');
+      aviso(a ? 'Anamnese atualizada! Obrigada 💜' : 'Anamnese enviada! Obrigada 💜');
       location.hash = '#/treinos';
     });
   } },
-    a ? h('div', { class: 'cartao alerta-cartao' }, icone('clipboard'), h('span', null, h('strong', null, 'Sua treinadora pediu uma revisão'), h('small', null, 'Confira e complete as respostas abaixo com calma, depois envie.'))) : null,
-    h('p', { class: 'muted' }, 'Responda com calma: é o ponto de partida do seu treino e, depois de enviar, só dá para mudar se a sua treinadora pedir uma revisão. Só você e ela veem estas respostas.'),
+    a && a.pedir_refazer ? h('div', { class: 'cartao alerta-cartao' }, icone('clipboard'), h('span', null, h('strong', null, 'Sua treinadora pediu uma revisão'), h('small', null, 'Confira e complete as respostas abaixo com calma, depois envie.'))) : null,
+    h('p', { class: 'muted' }, editando ? 'Mude só o que precisar: as outras respostas continuam como estão. Ao enviar, esta versão substitui a anterior.'
+      : 'Responda com calma: é o ponto de partida do seu treino. Se algo mudar depois, você pode atualizar quando quiser. Só você e a sua treinadora veem estas respostas.'),
     campos,
     h('label', { class: 'consentimento' }, consent,
       h('span', null, 'Autorizo o uso destas informações, inclusive de saúde, exclusivamente para a prescrição e o acompanhamento do meu treino (LGPD).')),
-    salvar));
+    salvar, cancelar));
 }
 
 // ---------------------------------------------------------------------
