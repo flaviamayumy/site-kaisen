@@ -25,6 +25,7 @@
 
   const evento = (a) => {
     if (a.hostname === 'wa.me') return 'WhatsApp';
+    if (a.hostname === 'calendar.google.com' && a.pathname.includes('/appointments/')) return 'Agendar call';
     if (!/^mpago\.(la|li)$/.test(a.hostname)) return null;
     const t = texto(a);
     if (/^Assinar/.test(t)) return 'Assinar';
