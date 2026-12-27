@@ -1,7 +1,7 @@
 // Camada de dados: Supabase (de verdade) ou demonstração (dados no próprio aparelho).
 // As telas usam apenas o objeto `dados` exportado aqui.
 
-import { somarMeses, somarDias } from './metricas.js?v=27';
+import { somarMeses, somarDias } from './metricas.js?v=28';
 
 const CFG = window.APP_CONFIG || {};
 export const MODO_DEMO = !(CFG.supabaseUrl && CFG.supabaseAnonKey);
@@ -47,7 +47,12 @@ const ordenarItens = (t) => ({ ...t, itens: (t.itens || []).slice().sort((a, b) 
 
 export function traduzirErro(e) {
   const msg = (e && e.message) || String(e || '');
-  if (/Invalid login credentials/i.test(msg)) return 'E-mail ou senha incorretos.';
+  if (/Invalid login credentials/i.test(msg)) return 'E-mail ou senha incorretos. Se você criou a conta com o Google, use o botão do Google.';
+  if (/access_denied|consent|cancel+ed/i.test(`${(e && e.code) || ''} ${msg}`)) return 'A entrada com o Google foi cancelada. Tente de novo quando quiser.';
+  if (/signups? not allowed|signup_disabled/i.test(`${(e && e.code) || ''} ${msg}`)) return 'Ainda não existe conta com este e-mail. Peça o seu acesso à treinadora.';
+  if (/multiple accounts with the same email/i.test(msg)) return 'Há mais de uma conta com este e-mail. Entre com e-mail e senha ou fale com a sua treinadora.';
+  if (/email.*external provider|unverified email|provider_email_needs_verification/i.test(`${(e && e.code) || ''} ${msg}`)) return 'O Google não confirmou o seu e-mail. Tente outra conta do Google ou entre com e-mail e senha.';
+  if (/external provider|bad_oauth|oauth|exchange/i.test(`${(e && e.code) || ''} ${msg}`)) return 'Não foi possível entrar com o Google agora. Tente de novo ou use e-mail e senha.';
   if (/Email not confirmed/i.test(msg)) return 'Esta conta ainda não foi confirmada. Fale com a sua treinadora.';
   if (/(PGRST20[25])|relation .*(alunos|pagamentos|gestao_config).* does not exist|Could not find the (table|function)/i.test(`${(e && e.code) || ''} ${msg}`)) return 'A gestão de alunos ainda não foi ativada no banco de dados.';
   if (/has expired|otp_expired|link is invalid|invalid.*token/i.test(`${(e && e.code) || ''} ${msg}`)) return 'Este link já foi usado ou venceu. Peça um novo em "Esqueci minha senha".';
@@ -208,6 +213,8 @@ function criarDemo() {
     },
     async sair() { const d = ler(); d.sessao = null; gravar(d); ouvintes.forEach((cb) => cb('SIGNED_OUT')); },
     async recuperar() {},
+    async googleAtivo() { return false; },
+    async temAcesso() { return true; },
     async novaSenha() {},
 
     async meuPerfil() { const d = ler(); return d.sessao ? { ...eu(d) } : null; },
@@ -557,7 +564,14 @@ function criarSupabase() {
 
   return {
     modo: 'supabase',
+    erroEntrada: null,
     async iniciar() {
+      // volta do Google com problema: o motivo vem no endereço (depois de # ou de ?)
+      const volta = [location.hash.slice(1), location.search.slice(1)].map((t) => new URLSearchParams(t)).find((p) => p.get('error'));
+      if (volta) {
+        this.erroEntrada = Object.assign(new Error(volta.get('error_description') || volta.get('error')), { code: volta.get('error_code') || volta.get('error') });
+        history.replaceState(null, '', location.pathname);
+      }
       const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
       sb = createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, {
         auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
@@ -567,6 +581,20 @@ function criarSupabase() {
     aoMudar(cb) { ouvintes.add(cb); },
     async usuario() { const { data } = await sb.auth.getSession(); return data.session ? data.session.user : null; },
     async entrar(email, senha) { await r(sb.auth.signInWithPassword({ email: email.trim(), password: senha })); },
+    // O botão só aparece quando o Google está ligado no servidor
+    async googleAtivo() {
+      try {
+        const resp = await fetch(String(CFG.supabaseUrl).replace(/\/$/, '') + '/auth/v1/settings', { headers: { apikey: CFG.supabaseAnonKey } });
+        return !!(await resp.json()).external.google;
+      } catch (e) { return false; }
+    },
+    // Serve para entrar e para criar conta. Mesmo e-mail = mesma conta (o Supabase junta sozinho).
+    async entrarComGoogle() {
+      await r(sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: 'select_account' } } }));
+    },
+    async temAcesso() { return r(sb.rpc('tem_acesso')); },
+    async ligarConta(fichaId, perfilId) { await r(sb.rpc('ligar_conta', { p_ficha: fichaId, p_perfil: perfilId })); },
+    async recusarConta(perfilId) { await r(sb.rpc('recusar_conta', { p_perfil: perfilId })); },
     async sair() { await sb.auth.signOut(); },
     async recuperar(email) { await r(sb.auth.resetPasswordForEmail(email.trim(), { redirectTo: location.origin + location.pathname })); },
     async novaSenha(senha) { await r(sb.auth.updateUser({ password: senha })); },
@@ -612,13 +640,13 @@ function criarSupabase() {
     async obterMetas() { return (await r(sb.from('gestao_config').select('meta_receita, meta_hora').eq('id', 1).maybeSingle())) || {}; },
     async salvarMetas(m) { await r(sb.from('gestao_config').update(m).eq('id', 1)); },
     async checkinsDesde(dia) { return todas(() => sb.from('checkins').select('aluno_id, dia').gte('dia', dia).order('id')); },
-    async criarAcesso(alunoId) {
+    async criarAcesso(alunoId, trocarPor) {
       const resp = await fetch(String(CFG.supabaseUrl).replace(/\/$/, '') + '/functions/v1/criar-acesso', {
         method: 'POST', headers: { 'Content-Type': 'application/json', apikey: CFG.supabaseAnonKey, Authorization: `Bearer ${await this.tokenAcesso()}` },
-        body: JSON.stringify({ aluno_id: alunoId })
+        body: JSON.stringify({ aluno_id: alunoId, trocar_por: trocarPor })
       });
       const j = await resp.json().catch(() => ({}));
-      if (!resp.ok || !j.token) throw new Error(j.erro || 'A criação de acessos ainda não foi ativada no Supabase.');
+      if (!resp.ok || !(j.token || trocarPor)) throw new Error(j.erro || 'A criação de acessos ainda não foi ativada no Supabase.');
       return j;
     },
     async entrarComConvite(token) { await r(sb.auth.verifyOtp({ token_hash: token, type: 'recovery' })); },

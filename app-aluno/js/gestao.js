@@ -1,10 +1,10 @@
 // Gestão de alunos (só a treinadora): lista, ficha, pagamentos, saídas e painel.
-import { dados, hojeISO, traduzirErro } from './dados.js?v=27';
-import { h, limpar, icone, aviso, confirmar, acao, campo, dataBR, nomeExibicao, vazio, formulario, menuPontos, semAcento } from './ui.js?v=27';
+import { dados, hojeISO, traduzirErro } from './dados.js?v=28';
+import { h, limpar, icone, aviso, confirmar, acao, campo, dataBR, nomeExibicao, vazio, formulario, menuPontos, semAcento } from './ui.js?v=28';
 import {
   MESES_PLANO, NOMES_MES, REGRAS, diasEntre, somarDias, somarMeses, ativo, passagens, valorMensal, valorHora, mesesDeCasa,
   vencimentoSugerido, proximoDepoisDePagar, calcular, alertas, permuta
-} from './metricas.js?v=27';
+} from './metricas.js?v=28';
 
 const OBJETIVOS = ['Emagrecimento', 'Hipertrofia', 'Força', 'Saúde e mobilidade', 'Performance esportiva', 'Reabilitação', 'Outro'];
 const CANAIS = ['Indicação', 'Instagram', 'Academia', 'Google', 'Site', 'Profissional de saúde', 'Outro'];
@@ -162,6 +162,8 @@ export function criarGestao({ pagina, girando, app, primeiroNome }) {
       alunos = (await dados.listarAlunos()).map((p) => ({ perfil_id: p.id, perfil: p, exibir: nomeExibicao(p), email: p.email, inicio: '2000-01-01' }))
         .sort((a, b) => a.exibir.localeCompare(b.exibir, 'pt-BR'));
     }
+    const aguardando = ativada ? alunos.filter((a) => !a.id) : [];
+    if (ativada) alunos = alunos.filter((a) => a.id);
     const hoje = hojeISO();
     const busca = h('input', { type: 'search', placeholder: 'Buscar por nome, e-mail ou telefone', 'aria-label': 'Buscar aluno' });
     const area = h('div', { class: 'lista ges-lista' });
@@ -197,8 +199,55 @@ export function criarGestao({ pagina, girando, app, primeiroNome }) {
       if (f) { aviso('Aluno cadastrado!'); location.hash = `#/ficha/${f.id}`; }
     } }, icone('plus', 16), ' Novo aluno');
     limpar(el, h('div', { class: 'ges-topo' }, h('h2', { class: 'secao' }, 'Seus alunos'), ativada ? novo : null),
-      ativada ? null : avisoAtivar(), h('div', { class: 'ges-barra' }, filtros, alunos.length > 5 ? busca : null), area);
+      ativada ? null : avisoAtivar(), aguardando.length ? blocoAguardando(aguardando, alunos, () => listaAlunos(el)) : null,
+      h('div', { class: 'ges-barra' }, filtros, alunos.length > 5 ? busca : null), area);
     desenhar();
+  }
+
+  // ---------- contas criadas com o Google que não bateram com nenhuma ficha ----------
+  function blocoAguardando(contas, alunos, recarregar) {
+    return h('section', { class: 'cartao contas-novas' }, h('h2', null, 'Contas novas aguardando'),
+      h('p', { class: 'muted' }, 'Entraram com o Google usando um e-mail que não está em nenhuma ficha livre. Enquanto você não resolver, não veem nada.'),
+      contas.map((c) => {
+        const cadastrar = async () => {
+          const f = await dialogoFicha({ ...c, email: c.email, historico: [] }, alunos);
+          if (f) { aviso('Aluno cadastrado e acesso liberado!'); recarregar(); }
+        };
+        const recusar = async () => {
+          if (!(await confirmar(`Recusar a conta ${c.email}? Ela é apagada. Nenhum aluno seu é afetado.`, 'Recusar'))) return;
+          await acao(null, async () => { await dados.recusarConta(c.perfil_id); aviso('Conta recusada.'); recarregar(); });
+        };
+        return h('div', { class: 'conta-nova' }, h('div', null, h('strong', null, c.exibir), h('small', null, c.email)),
+          h('div', { class: 'linha-botoes' },
+            h('button', { type: 'button', class: 'btn pequeno', onclick: async () => { if (await dialogoLigar(c, alunos)) recarregar(); } }, 'Já é meu aluno'),
+            h('button', { type: 'button', class: 'btn secundario pequeno', onclick: cadastrar }, 'Aluno novo'),
+            h('button', { type: 'button', class: 'btn secundario pequeno', onclick: recusar }, 'Recusar')));
+      }));
+  }
+
+  function dialogoLigar(c, alunos) {
+    const igual = alunos.find((a) => a.email && c.email && a.email.trim().toLowerCase() === c.email.toLowerCase())
+      || alunos.find((a) => semAcento(a.exibir) === semAcento(c.exibir));
+    const quem = h('select', { required: true }, h('option', { value: '' }, 'Selecione…'), alunos.map((a) => h('option', { value: a.id, selected: a === igual }, a.exibir)));
+    const nota = h('p', { class: 'muted' });
+    const escolhido = () => alunos.find((a) => a.id === quem.value);
+    const explicar = () => {
+      const a = escolhido();
+      nota.textContent = !a ? 'Escolha de quem é esta conta. Confirme com a pessoa antes: ela vai ver os treinos desta ficha.'
+        : a.perfil_id ? `${a.exibir} já entra com ${(a.perfil && a.perfil.email) || a.email}. O acesso passa a ser ${c.email}, e esse e-mail antigo deixa de funcionar. Treinos, cargas, fotos e senha continuam iguais.`
+          : `${a.exibir} passa a entrar com ${c.email} e já encontra os treinos.`;
+    };
+    quem.addEventListener('change', explicar);
+    explicar();
+    return formulario({
+      titulo: `De quem é a conta ${c.email}?`, corpo: [campo('Aluno', quem), nota], textoOk: 'Ligar conta',
+      validar: () => (quem.value ? '' : 'Escolha o aluno.'),
+      salvar: async () => {
+        const a = escolhido();
+        if (a.perfil_id) await dados.criarAcesso(a.id, c.perfil_id); else await dados.ligarConta(a.id, c.perfil_id);
+        aviso(a.perfil_id ? 'E-mail trocado! Peça para a pessoa entrar com o Google de novo.' : 'Conta ligada!');
+      }
+    });
   }
 
   // ---------- cadastro / edição ----------

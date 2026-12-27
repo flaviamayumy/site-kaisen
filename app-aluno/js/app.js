@@ -1,10 +1,10 @@
 // KAISEN · Área do aluno — login, área da treinadora e as abas do aluno.
-import { dados, MODO_DEMO, hojeISO, traduzirErro, blocosDe, duplicarRotina, treinoAtual } from './dados.js?v=27';
+import { dados, MODO_DEMO, hojeISO, traduzirErro, blocosDe, duplicarRotina, treinoAtual } from './dados.js?v=28';
 import {
   h, limpar, icone, aviso, confirmar, acao, campo, dataBR, videoYoutube, idYoutube, nomeExibicao, vazio,
   videoPlayer, temVideo, miniaturaVideo, ehArquivoVideo, escolherExercicio, formulario, menuPontos, autocompletar, filtrar, fotosAmpliaveis, editarFoto, semAcento
-} from './ui.js?v=27';
-import { criarGestao } from './gestao.js?v=27';
+} from './ui.js?v=28';
+import { criarGestao } from './gestao.js?v=28';
 
 const CFG = window.APP_CONFIG || {};
 const app = document.getElementById('app');
@@ -122,13 +122,48 @@ function telaLogin(avisoOk) {
       }
     });
   });
+  const blocoGoogle = h('div', { class: 'bloco-google', hidden: true });
   telaEntrada(
     h('div', { class: 'cartao entrada-cartao' }, h('h2', null, 'Entrar'),
-      h('p', { class: 'sub' }, 'Use o e-mail e a senha que a sua treinadora enviou.'), form),
+      blocoGoogle, h('p', { class: 'sub' }, 'Use o e-mail e a senha que você criou no convite da sua treinadora.'), form),
     MODO_DEMO ? h('p', { class: 'aviso-demo' }, 'Modo demonstração. Teste com ', h('b', null, 'aluno@demo.com'), ' ou ',
       h('b', null, 'treinadora@demo.com'), ', senha ', h('b', null, 'demo123'), '.') : null);
   if (avisoOk) msg(caixa, avisoOk, 'ok');
+  if (dados.erroEntrada) { msg(caixa, traduzirErro(dados.erroEntrada)); dados.erroEntrada = null; }
   email.focus({ preventScroll: true });
+  dados.googleAtivo().then((sim) => {
+    if (!sim) return;
+    const google = h('button', { class: 'btn-google', type: 'button' }, h('span', { class: 'logo-google', 'aria-hidden': 'true' }), 'Continuar com o Google');
+    google.addEventListener('click', async () => {
+      google.disabled = true; msg(caixa, '');
+      try { await dados.entrarComGoogle(); } catch (err) { console.error(err); google.disabled = false; msg(caixa, traduzirErro(err)); }
+    });
+    limpar(blocoGoogle, google,
+      h('small', { class: 'dica' }, 'Primeira vez aqui? O mesmo botão cria a sua conta. Se você já é aluno, escolha o e-mail que passou para a Flávia.'),
+      h('div', { class: 'ou' }, h('span', null, 'ou')));
+    blocoGoogle.hidden = false;
+  });
+}
+
+// Voltar do Google com o botão "voltar" do celular traz a tela congelada, com o botão desligado
+window.addEventListener('pageshow', (e) => { if (e.persisted) document.querySelectorAll('.btn-google').forEach((b) => { b.disabled = false; }); });
+
+// Entrou com o Google, mas o e-mail não é o de nenhum aluno (ou há dúvida): a treinadora decide
+function telaAguardando(perfil) {
+  document.body.className = '';
+  const texto = encodeURIComponent(`Oi, Flávia! Entrei no app Kaisen com o Google usando o e-mail ${perfil.email}. Pode liberar o meu acesso?`);
+  const trocar = h('button', { class: 'btn secundario largo', type: 'button' }, 'Entrar com outra conta');
+  trocar.addEventListener('click', () => carregando(trocar, async () => { await dados.sair(); eu = null; telaLogin(); }));
+  const verificar = h('button', { class: 'link', type: 'button', style: 'display:block' }, 'Já fui liberado, verificar de novo');
+  verificar.addEventListener('click', () => carregando(verificar, async () => {
+    eu = null; await render();
+    if (verificar.isConnected || document.querySelector('.tela-aguardando')) aviso('O acesso ainda não foi liberado.');
+  }));
+  telaEntrada(h('div', { class: 'cartao entrada-cartao tela-aguardando' }, h('h2', null, 'Falta liberar o seu acesso'),
+    h('p', { class: 'sub' }, 'Você entrou como ', h('b', null, perfil.email), ', mas esse e-mail não está ligado a nenhum aluno.'),
+    h('p', { class: 'sub' }, 'Já treina com a Flávia e usa outro e-mail? Entre com ele, ou avise para ela ligar esta conta à sua ficha. Você não perde nenhum treino.'),
+    h('div', { class: 'aguardando-botoes' },
+      h('a', { class: 'btn largo', target: '_blank', rel: 'noopener', href: `https://wa.me/${WHATS_TREINADORA}?text=${texto}` }, 'Avisar a Flávia no WhatsApp'), trocar), verificar));
 }
 
 // O e-mail automático do Supabase sai em inglês, então o aluno pede o link à treinadora
@@ -289,6 +324,13 @@ async function render() {
           h('button', { class: 'btn largo', onclick: async () => { await dados.sair(); telaLogin(); } }, 'Sair')));
         return;
       }
+      if (eu.papel === 'aluno' && !(await dados.temAcesso())) {
+        const perfil = eu;
+        eu = null; // confere de novo a cada tentativa
+        if (meu === renderAtual) telaAguardando(perfil);
+        return;
+      }
+      if (meu !== renderAtual) return;
     }
 
     if (eu.papel === 'treinadora' && r0 === 'eu') { setModoAluna(true); location.replace('#/treinos'); return; }
@@ -788,7 +830,8 @@ function diaSeguinte(iso) {
 
 // Duplicar rotina (para o mesmo aluno ou para outro). A cópia não leva nenhuma referência à original.
 async function dialogoDuplicar(aluno, r) {
-  const alunos = await dados.listarAlunos();
+  const comFicha = new Set((await dados.listarFichas()).map((f) => f.perfil_id));
+  const alunos = (await dados.listarAlunos()).filter((a) => comFicha.has(a.id)); // sem contas aguardando
   const destino = h('select', null, alunos.map((a) => h('option', { value: a.id, selected: a.id === aluno.id }, nomeExibicao(a) + (a.id === aluno.id ? ' (este aluno)' : ''))));
   const f = camposRotina({ ...r, inicio: diaSeguinte(r.fim), fim: '' });
   const arquivar = h('input', { type: 'checkbox', checked: !r.arquivada });
