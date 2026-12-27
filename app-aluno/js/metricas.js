@@ -114,8 +114,9 @@ export function calcular(alunos, pagamentos, hoje) {
 }
 
 // Quem precisa de atenção hoje. ultimoCheckin: { perfil_id: 'AAAA-MM-DD' }
-export const REGRAS = { vence: 7, sumiu: 10, reajusteMeses: 12, reconquista: 90 };
-export function alertas(alunos, ultimoCheckin, hoje) {
+export const REGRAS = { vence: 7, sumiu: 10, reajusteMeses: 12, reconquista: 90, rotina: 7 };
+// rotinas: { perfil_id: 'AAAA-MM-DD' (última data de fim) | '' (sem data de fim) } só das rotinas atuais; null = não carregadas
+export function alertas(alunos, ultimoCheckin, hoje, rotinas = null) {
   const at = alunos.filter((a) => ativo(a, hoje));
   const paga = at.filter((a) => !a.dupla_pagante && !permuta(a));
   const ate = somarDias(hoje, REGRAS.vence);
@@ -131,6 +132,11 @@ export function alertas(alunos, ultimoCheckin, hoje) {
     reconquista: alunos.filter((a) => !ativo(a, hoje) && a.reconquista !== 'Sem interesse' && proximoContato(a) <= hoje)
       .sort((a, b) => proximoContato(a).localeCompare(proximoContato(b))),
     aniversario: at.filter((a) => a.nascimento && Array.from({ length: 7 }, (_, i) => somarDias(hoje, i).slice(5)).includes(a.nascimento.slice(5))),
+    rotinas: rotinas ? at.filter((a) => { const f = a.perfil_id && rotinas[a.perfil_id]; return f && f <= somarDias(hoje, REGRAS.rotina); })
+      .sort((a, b) => rotinas[a.perfil_id].localeCompare(rotinas[b.perfil_id])) : [],
+    semRotina: rotinas ? at.filter((a) => a.perfil_id && rotinas[a.perfil_id] === undefined) : [],
+    // tem login há uma semana ou mais e nunca marcou treino
+    nuncaTreinou: at.filter((a) => a.perfil_id && !ultimoCheckin[a.perfil_id] && a.perfil && a.perfil.created_at && diasEntre(a.perfil.created_at.slice(0, 10), hoje) >= 7),
     incompletas: paga.filter((a) => !a.valor || !a.proximo_vencimento)
   };
 }

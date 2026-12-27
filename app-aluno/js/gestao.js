@@ -1,10 +1,10 @@
 // Gestão de alunos (só a treinadora): lista, ficha, pagamentos, saídas e painel.
-import { dados, hojeISO, traduzirErro } from './dados.js?v=31';
-import { h, limpar, icone, aviso, confirmar, acao, campo, dataBR, nomeExibicao, vazio, formulario, menuPontos, semAcento } from './ui.js?v=31';
+import { dados, hojeISO, traduzirErro } from './dados.js?v=32';
+import { h, limpar, icone, aviso, confirmar, acao, campo, dataBR, nomeExibicao, vazio, formulario, menuPontos, semAcento } from './ui.js?v=32';
 import {
   MESES_PLANO, NOMES_MES, REGRAS, diasEntre, somarDias, somarMeses, ativo, passagens, valorMensal, valorHora, mesesDeCasa,
   vencimentoSugerido, proximoDepoisDePagar, calcular, alertas, permuta
-} from './metricas.js?v=31';
+} from './metricas.js?v=32';
 
 const OBJETIVOS = ['Emagrecimento', 'Hipertrofia', 'Força', 'Saúde e mobilidade', 'Performance esportiva', 'Reabilitação', 'Outro'];
 const CANAIS = ['Indicação', 'Instagram', 'Academia', 'Google', 'Site', 'Profissional de saúde', 'Outro'];
@@ -116,7 +116,7 @@ function barras(itens, cor) {
 }
 
 // =====================================================================
-export function criarGestao({ pagina, girando, app, primeiroNome }) {
+export function criarGestao({ pagina, girando, app, primeiroNome, blocoPlanoAlimentar }) {
   const oi = (a) => `Oi, ${a.exibir.split(' ')[0]}! Tudo bem?`;
 
   // Fichas com o nome que o aluno usa no app. Conta sem ficha entra como ficha "a completar".
@@ -142,11 +142,20 @@ export function criarGestao({ pagina, girando, app, primeiroNome }) {
   const avisoAtivar = () => h('div', { class: 'cartao alerta-cartao' }, icone('clipboard', 22), h('span', null, h('strong', null, 'Falta ativar a gestão de alunos'),
     h('small', null, 'O banco de dados ainda não recebeu esta novidade. Peça para o Claude ativar. O resto do app continua funcionando.')));
 
+  const ehAluno = (a) => a.situacao !== 'interessado';
+  const falta = (a) => [!a.valor && 'valor', !a.proximo_vencimento && 'vencimento'].filter(Boolean).join(' e ');
+  // última data de fim das rotinas atuais de cada aluno ('' quando alguma não tem data)
+  async function fimDasRotinas() {
+    const m = {};
+    (await dados.rotinasAtuais()).forEach((x) => { const v = m[x.aluno_id]; m[x.aluno_id] = v === '' || !x.fim ? '' : !v || x.fim > v ? x.fim : v; });
+    return m;
+  }
   function situacao(a, hoje) {
+    if (!ehAluno(a)) return h('span', { class: 'badge pendente' }, 'Ainda não é aluno');
     if (!ativo(a, hoje)) return h('span', { class: 'badge neutro' }, 'Ex-aluno');
     if (a.dupla_pagante) return null;
     if (permuta(a)) return h('span', { class: 'badge neutro' }, 'Permuta');
-    if (!a.valor || !a.proximo_vencimento) return h('span', { class: 'badge pendente' }, 'Completar ficha');
+    if (falta(a)) return h('span', { class: 'badge pendente' }, `Falta ${falta(a)}`);
     if (a.proximo_vencimento < hoje) return h('span', { class: 'badge atraso' }, 'Atrasado');
     return null;
   }
@@ -163,8 +172,15 @@ export function criarGestao({ pagina, girando, app, primeiroNome }) {
         .sort((a, b) => a.exibir.localeCompare(b.exibir, 'pt-BR'));
     }
     const aguardando = ativada ? alunos.filter((a) => !a.id) : [];
-    if (ativada) alunos = alunos.filter((a) => a.id);
+    const interessados = ativada ? alunos.filter((a) => a.id && !ehAluno(a)) : [];
+    if (ativada) alunos = alunos.filter((a) => a.id && ehAluno(a));
     const hoje = hojeISO();
+    const semAcesso = ativada ? alunos.filter((a) => ativo(a, hoje) && !a.perfil_id).length : 0;
+    const atencao = h('div');
+    if (ativada) Promise.all([dados.obterMetas().catch(() => ({})), fimDasRotinas().catch(() => null)]).then(([metas, rotinas]) => {
+      const bloco = blocoAlertas(alunos, ultimos(resumo), metas, hoje, rotinas, true);
+      if (bloco) limpar(atencao, bloco);
+    }).catch((e) => console.error(e));
     const busca = h('input', { type: 'search', placeholder: 'Buscar por nome, e-mail ou telefone', 'aria-label': 'Buscar aluno' });
     const area = h('div', { class: 'lista ges-lista' });
     const filtros = h('div', { class: 'ges-filtros' });
@@ -198,9 +214,81 @@ export function criarGestao({ pagina, girando, app, primeiroNome }) {
       const f = await dialogoFicha({ modalidade: 'presencial', historico: [] }, alunos);
       if (f) { aviso('Aluno cadastrado!'); location.hash = `#/ficha/${f.id}`; }
     } }, icone('plus', 16), ' Novo aluno');
-    limpar(el, h('div', { class: 'ges-topo' }, h('h2', { class: 'secao' }, 'Seus alunos'), ativada ? novo : null),
+    limpar(el, atencao,
+      semAcesso ? h('a', { class: 'cartao alerta-cartao', href: '#/acessos' }, icone('users'), h('span', null, h('strong', null, `${plural(semAcesso, 'aluno ativo', 'alunos ativos')} sem acesso ao app`), h('small', null, 'Toque para criar os convites e mandar pelo WhatsApp.'))) : null,
+      interessados.length ? blocoInteressados(interessados, alunos, () => listaAlunos(el)) : null,
+      h('div', { class: 'ges-topo' }, h('h2', { class: 'secao' }, 'Seus alunos'), ativada ? novo : null),
       ativada ? null : avisoAtivar(), aguardando.length ? blocoAguardando(aguardando, alunos, () => listaAlunos(el)) : null,
       h('div', { class: 'ges-barra' }, filtros, alunos.length > 5 ? busca : null), area);
+    desenhar();
+  }
+
+  const ultimos = (resumo) => Object.fromEntries(Object.entries(resumo).filter(([, x]) => x.ultimoCheckin).map(([k, x]) => [k, x.ultimoCheckin]));
+
+  // ---------- quem entrou com o Google e ainda não é aluno ----------
+  function blocoInteressados(contas, alunos, recarregar) {
+    return h('section', { class: 'cartao contas-novas' }, h('h2', null, 'Contas novas'),
+      h('p', { class: 'muted' }, 'Entraram com o Google e ainda não são alunos. Não contam no painel.'),
+      contas.map((c) => h('div', { class: 'conta-nova' }, h('div', null, h('strong', null, c.exibir), h('small', null, `${c.email || ''} · desde ${dataBR(c.inicio)}`)),
+        h('div', { class: 'linha-botoes' },
+          h('button', { type: 'button', class: 'btn pequeno', onclick: async () => { if (await dialogoFicha({ ...c, modalidade: 'online', plano: 'trimestral', inicio: hojeISO() }, alunos)) { aviso('Agora é seu aluno!'); recarregar(); } } }, 'Tornar aluno'),
+          h('button', { type: 'button', class: 'btn secundario pequeno', onclick: async () => { if (await dialogoLigar(c, alunos)) recarregar(); } }, 'Já é meu aluno'),
+          h('button', { type: 'button', class: 'btn secundario pequeno', onclick: async () => {
+            if (!(await confirmar(`Apagar a conta ${c.email}? A pessoa perde o acesso e o que tiver preenchido no app. Não dá para desfazer.`, 'Apagar conta'))) return;
+            await acao(null, async () => { await dados.recusarConta(c.perfil_id); aviso('Conta apagada.'); recarregar(); });
+          } }, 'Apagar')))));
+  }
+
+  // ---------- acessos em lote: cria os convites e manda um por um no WhatsApp ----------
+  const linkConvite = (token) => `${location.origin}${location.pathname}#/convite/${token}`;
+  const textoConvite = (a, token, email) => `${oi(a)} Este é o seu acesso ao app da Consultoria Kaisen. Abra o link e crie a sua senha (seu login é ${email}): ${linkConvite(token)}`;
+  async function telaAcessos() {
+    const main = pagina({ titulo: 'Acessos ao app', voltar: '#/alunos' });
+    girando(main);
+    const [todos, convites] = await Promise.all([carregar(), dados.listarConvites().catch(() => [])]);
+    const hoje = hojeISO(), porFicha = new Map(convites.map((c) => [c.ficha_id, c]));
+    const lista = todos.filter((a) => a.id && ehAluno(a) && ativo(a, hoje) && (!a.perfil_id || (porFicha.has(a.id) && !porFicha.get(a.id).aberto_em)));
+    const prontos = new Map(), escolhidos = new Set(lista.filter((a) => a.email && !porFicha.has(a.id)).map((a) => a.id));
+    const area = h('div', { class: 'cartao' });
+    const criar = h('button', { type: 'button', class: 'btn largo' });
+    const pintarBotao = () => { criar.textContent = `Criar ${plural(escolhidos.size, 'convite', 'convites')}`; criar.disabled = !escolhidos.size; };
+    const desenhar = () => {
+      limpar(area, lista.map((a) => {
+        const c = porFicha.get(a.id), p = prontos.get(a.id);
+        const vencido = c && new Date(c.expira_em) < new Date();
+        const st = p ? (p.erro || (p.enviado ? 'WhatsApp aberto ✓' : 'Convite pronto, vale 7 dias'))
+          : !a.email ? 'Falta o e-mail na ficha' : c ? (vencido ? 'O convite venceu sem ser aberto' : `Convite criado em ${dataBR(c.created_at, true)}, ainda não aberto`) : 'Sem acesso';
+        const texto = p && p.token ? textoConvite(a, p.token, p.email) : '';
+        const zap = texto ? botaoWhats(a, texto, p.enviado ? 'Enviar de novo' : 'WhatsApp') : null;
+        if (zap) zap.addEventListener('click', () => { p.enviado = true; setTimeout(desenhar, 300); });
+        return h('div', { class: 'conta-nova' },
+          h('label', { class: 'check-linha' }, p && p.token ? null : h('input', { type: 'checkbox', checked: escolhidos.has(a.id), disabled: !a.email,
+            onchange: (e) => { if (e.target.checked) escolhidos.add(a.id); else escolhidos.delete(a.id); pintarBotao(); } }),
+          h('span', null, h('strong', null, a.exibir), h('small', { class: (p && p.erro) || !a.email ? 'alerta-texto' : '' }, st))),
+          h('div', { class: 'linha-botoes' }, zap,
+            texto ? h('button', { type: 'button', class: 'btn secundario pequeno', onclick: async () => { try { await navigator.clipboard.writeText(texto); aviso('Mensagem copiada!'); } catch (e) { aviso('Não consegui copiar.', 'erro'); } } }, 'Copiar') : null,
+            !a.email || (texto && !zap) ? h('a', { class: 'btn secundario pequeno', href: linkFicha(a) }, a.email ? 'Pôr telefone' : 'Pôr e-mail') : null));
+      }));
+      pintarBotao();
+    };
+    criar.addEventListener('click', async () => {
+      const fila = lista.filter((a) => escolhidos.has(a.id));
+      const refazer = fila.filter((a) => { const c = porFicha.get(a.id); return c && new Date(c.expira_em) > new Date(); }).length;
+      if (!(await confirmar(`Criar ${plural(fila.length, 'convite', 'convites')}? O login passa a existir, mas nada é enviado: você manda cada mensagem no WhatsApp.${refazer ? ` ${plural(refazer, 'link enviado antes deixa', 'links enviados antes deixam')} de funcionar.` : ''}`, 'Criar'))) return;
+      criar.disabled = true;
+      let n = 0;
+      for (const a of fila) {
+        if (!main.isConnected) return;
+        criar.textContent = `Criando ${++n} de ${fila.length}…`;
+        try { prontos.set(a.id, await dados.criarAcesso(a.id)); escolhidos.delete(a.id); } catch (e) { prontos.set(a.id, { erro: traduzirErro(e) }); }
+      }
+      desenhar();
+      const ok = [...prontos.values()].filter((p) => p.token).length;
+      aviso(`${plural(ok, 'convite pronto', 'convites prontos')}. Agora mande pelo WhatsApp.`);
+    });
+    if (!lista.length) return limpar(main, vazio('Todos os seus alunos ativos já têm acesso. 🎉'));
+    limpar(main, h('div', { class: 'cartao' }, h('p', null, 'Marque os alunos, crie os convites e toque em WhatsApp em cada um. A mensagem já vai escrita.'),
+      h('p', { class: 'muted' }, 'Cada link vale 7 dias e fica visível só enquanto esta tela está aberta. O histórico do MFit entra sozinho.'), criar), area);
     desenhar();
   }
 
@@ -323,7 +411,7 @@ export function criarGestao({ pagina, girando, app, primeiroNome }) {
       salvar: async () => {
         const pres = mod.valor === 'presencial', v = lerValor(valor.value);
         const subiu = !novo && plano.value !== 'permuta' && a.valor && v && v / MESES_PLANO[plano.value] > valorMensal({ ...a, dupla_pagante: null });
-        const campos = { id: a.id, perfil_id: a.perfil_id, nome: nome.value.trim(), modalidade: mod.valor, telefone: telefone.value.trim(), email: email.value.trim().toLowerCase(),
+        const campos = { situacao: 'aluno', id: a.id, perfil_id: a.perfil_id, nome: nome.value.trim(), modalidade: mod.valor, telefone: telefone.value.trim(), email: email.value.trim().toLowerCase(),
           nascimento: nasc.value, inicio: inicio.value, objetivo: objetivo.value, canal: canal.value, indicado_por: canal.value === 'Indicação' ? indicado.value.trim() : '',
           vezes_semana: vezes.value ? Number(vezes.value) : null, minutos: pres && minutos.value ? Number(minutos.value) : null, observacoes: obs.value.trim() };
         if (!pagaOutro() && plano.value === 'permuta') Object.assign(campos, { plano: 'permuta', valor: null, proximo_vencimento: null });
@@ -398,13 +486,12 @@ export function criarGestao({ pagina, girando, app, primeiroNome }) {
     gerar.addEventListener('click', () => acao(gerar, async () => {
       if (!a.perfil_id && !a.email) throw new Error('Preencha o e-mail na ficha antes de criar o acesso.');
       const { token, email } = await dados.criarAcesso(a.id);
-      const url = `${location.origin}${location.pathname}#/convite/${token}`;
-      const texto = `${oi(a)} Este é o seu acesso ao app da Consultoria Kaisen. Abra o link e crie a sua senha (seu login é ${email}): ${url}`;
+      const texto = textoConvite(a, token, email);
       const copiar = h('button', { type: 'button', class: 'btn secundario pequeno', onclick: async () => {
         try { await navigator.clipboard.writeText(texto); aviso('Mensagem copiada!'); } catch (e) { aviso('Não consegui copiar. Use o botão do WhatsApp.', 'erro'); }
       } }, 'Copiar mensagem');
-      limpar(caixa, h('h2', null, 'Acesso ao app'), h('p', null, 'Acesso pronto! Mande o link agora: ele vale por pouco tempo e só uma vez.'),
-        h('p', { class: 'muted' }, 'Se vencer ou a pessoa esquecer a senha, gere outro aqui.'),
+      limpar(caixa, h('h2', null, 'Acesso ao app'), h('p', null, 'Acesso pronto! Mande o link: ele vale 7 dias.'),
+        h('p', { class: 'muted' }, 'Se vencer ou a pessoa esquecer a senha, gere outro aqui. O link anterior deixa de funcionar.'),
         h('div', { class: 'linha-botoes' }, botaoWhats(a, texto, 'Enviar no WhatsApp'), copiar, a.perfil_id ? null : h('button', { type: 'button', class: 'btn texto', onclick: recarregar }, 'Concluir')));
     }));
     limpar(caixa, h('h2', null, 'Acesso ao app'),
@@ -420,7 +507,7 @@ export function criarGestao({ pagina, girando, app, primeiroNome }) {
     const a = todos.find(acha);
     if (!a) return limpar(el, vazio('Ficha não encontrada.'));
     const hoje = hojeISO(), at = ativo(a, hoje);
-    const editar = async () => { if (await dialogoFicha(a, todos)) { aviso('Ficha salva!'); recarregar(); } };
+    const editar = async () => { if (await dialogoFicha(a, todos.filter(ehAluno))) { aviso('Ficha salva!'); recarregar(); } };
     if (!a.id) {
       limpar(el, vazio('Este aluno já tem conta no app, mas ainda não tem ficha.', h('button', { type: 'button', class: 'btn pequeno', onclick: editar }, 'Completar ficha')));
       return a;
@@ -437,8 +524,8 @@ export function criarGestao({ pagina, girando, app, primeiroNome }) {
 
     const cab = h('div', { class: 'cartao' },
       h('div', { class: 'ges-ficha-topo' }, h('div', { class: 'ges-badges linha' }, h('span', { class: 'badge ges-mod' }, h('i', { class: a.modalidade }), NOME_MOD[a.modalidade]),
-        a.par ? h('span', { class: 'badge neutro' }, 'Dupla') : null, at ? h('span', { class: 'badge bom' }, 'Ativo') : null, situacao(a, hoje)),
-      menuPontos([['Editar ficha', editar], at ? ['Registrar saída', faz(dialogoSaida)] : ['Reativar aluno', faz(dialogoVolta)],
+        a.par ? h('span', { class: 'badge neutro' }, 'Dupla') : null, at && ehAluno(a) ? h('span', { class: 'badge bom' }, 'Ativo') : null, situacao(a, hoje)),
+      menuPontos([[ehAluno(a) ? 'Editar ficha' : 'Tornar aluno', editar], at ? ['Registrar saída', faz(dialogoSaida)] : ['Reativar aluno', faz(dialogoVolta)],
         !a.perfil_id ? 'sep' : null, !a.perfil_id ? ['Excluir ficha', async () => {
           if (!(await confirmar(`Excluir a ficha de ${a.exibir}? ${pagamentos.length ? `${plural(pagamentos.length, 'pagamento também será apagado', 'pagamentos também serão apagados')} e a receita do painel muda. ` : ''}Não dá para desfazer. Se a pessoa só parou de treinar, use Registrar saída.`, 'Excluir'))) return;
           await acao(null, async () => { await dados.excluirFicha(a.id); aviso('Ficha excluída.'); location.hash = '#/alunos'; });
@@ -453,7 +540,7 @@ export function criarGestao({ pagina, girando, app, primeiroNome }) {
         linha('Dupla com', a.par && h('a', { href: linkFicha(a.par) }, a.par.exibir)),
         (a.historico || []).map((p) => linha('Passagem anterior', `${dataBR(p.inicio)} a ${dataBR(p.saida)}${p.motivo ? ` · ${p.motivo}` : ''}`)),
         linha('Observações', a.observacoes)),
-      h('div', { class: 'linha-botoes' }, botaoWhats(a, '', 'WhatsApp'), h('button', { type: 'button', class: 'btn secundario pequeno', onclick: editar }, 'Editar ficha')));
+      h('div', { class: 'linha-botoes' }, botaoWhats(a, '', 'WhatsApp'), h('button', { type: 'button', class: 'btn secundario pequeno', onclick: editar }, ehAluno(a) ? 'Editar ficha' : 'Tornar aluno')));
 
     const saida = at ? null : h('div', { class: 'cartao' }, h('h2', null, 'Saída'),
       h('dl', { class: 'ges-dados' }, linha('Saiu em', dataBR(a.saida)), linha('Motivo', a.motivo_saida), linha('Reconquista', a.reconquista), linha('Último contato', dataBR(a.ultimo_contato))),
@@ -485,7 +572,7 @@ export function criarGestao({ pagina, girando, app, primeiroNome }) {
       h('dl', { class: 'ges-dados' }, linha('Rotinas', mfit.n_rotinas ? String(mfit.n_rotinas) : null),
         linha('Treinos feitos', mfit.n_feitos ? String(mfit.n_feitos) : null), linha('Último treino', dataBR(mfit.ultimo_treino))),
       h('p', { class: 'muted' }, a.perfil_id ? 'Ainda não foram para o app.' : 'Estão guardados. Quando você criar o acesso, o aluno já encontra as rotinas, o histórico e as cargas no app.')) : null;
-    limpar(el, h('div', { class: 'painel painel-ficha' }, cab, saida, dinheiro, doMfit, at ? blocoAcesso(a, recarregar) : null));
+    limpar(el, h('div', { class: 'painel painel-ficha' }, cab, saida, dinheiro, doMfit, a.perfil_id ? blocoPlanoAlimentar(a.perfil_id) : null, at ? blocoAcesso(a, recarregar) : null));
     return a;
   }
 
@@ -515,23 +602,27 @@ export function criarGestao({ pagina, girando, app, primeiroNome }) {
       salvar: () => dados.salvarMetas({ meta_receita: lerValor(rec.value), meta_hora: lerValor(hora.value) }) });
   }
 
-  function blocoAlertas(alunos, ultimo, metas, hoje) {
-    const al = alertas(alunos, ultimo, hoje);
+  function blocoAlertas(alunos, ultimo, metas, hoje, rotinas, inicio = false) {
+    const al = alertas(alunos, ultimo, hoje, rotinas);
     const atraso = (a) => plural(diasEntre(a.proximo_vencimento, hoje), 'dia', 'dias');
     const grupos = [
       ['atrasados', 'Pagamento atrasado', (a) => `${reais(Number(a.valor))} · há ${atraso(a)}`, (a) => `${oi(a)} Passando para lembrar do pagamento do seu treino, que venceu em ${dataBR(a.proximo_vencimento)}.`],
       ['vencendo', `Vence nos próximos ${REGRAS.vence} dias`, (a) => `${a.plano === 'mensal' ? 'Mensalidade' : 'Fim do plano'} em ${dataBR(a.proximo_vencimento)} · ${reais(Number(a.valor))}`,
         (a) => (a.plano === 'mensal' ? `${oi(a)} Seu pagamento vence em ${dataBR(a.proximo_vencimento)}.` : `${oi(a)} Seu plano vai até ${dataBR(a.proximo_vencimento)}. Vamos renovar e seguir evoluindo?`)],
       ['sumidos', `Sem treinar há ${REGRAS.sumiu} dias ou mais`, (a) => `Último treino há ${diasEntre(ultimo[a.perfil_id], hoje)} dias`, (a) => `${oi(a)} Senti sua falta nos treinos. Aconteceu alguma coisa? Posso ajustar o que você precisar.`],
+      ['rotinas', 'Rotina vencida ou no fim', (a) => { const f = rotinas[a.perfil_id]; return f < hoje ? `Venceu em ${dataBR(f)}` : f === hoje ? 'Termina hoje' : `Termina em ${dataBR(f)}`; }, null, (a) => `#/aluno/${a.perfil_id}/treinos`],
+      ['semRotina', 'Com acesso e sem treino montado', () => 'Nenhuma rotina atual no app', null, (a) => `#/aluno/${a.perfil_id}/treinos`],
+      ['nuncaTreinou', 'Com acesso e nunca marcou treino', (a) => `Conta criada em ${dataBR(a.perfil.created_at, true)}`, (a) => `${oi(a)} Vi que você ainda não marcou nenhum treino no app. Precisa de ajuda para começar?`],
       ['reconquista', 'Ex-alunos para chamar de volta', (a) => `Saiu em ${dataBR(a.saida)}${a.motivo_saida ? ` · ${a.motivo_saida}` : ''}`, (a) => `${oi(a)} Lembrei de você. Como estão os treinos? Se quiser voltar, vai ser um prazer.`],
       ['reajuste', 'Sem reajuste há 1 ano ou mais', (a) => { const v = valorHora(a); return `${reais(valorMensal(a))} por mês${v ? ` · ${reais(v)} por hora${metas.meta_hora ? ` (meta ${reais(Number(metas.meta_hora))})` : ''}` : ''}`; }, null],
       ['aniversario', 'Aniversários da semana', (a) => `Dia ${a.nascimento.slice(8)}/${a.nascimento.slice(5, 7)}`, (a) => `Parabéns, ${a.exibir.split(' ')[0]}! Muita saúde e muitos treinos bons no seu novo ano!`],
-      ['incompletas', 'Fichas para completar', () => 'Falta o valor ou o vencimento', null]
+      ['incompletas', 'Fichas para completar', (a) => `Falta ${falta(a)}. Sem isso, não entra na receita nem nos avisos.`, null]
     ].filter(([k]) => al[k].length);
+    if (inicio && !grupos.length) return null;
     return h('section', { class: 'cartao ges-alertas' }, h('h2', null, 'Precisa da sua atenção'),
-      grupos.length ? grupos.map(([k, titulo, desc, msg], i) => h('details', { open: i === 0 },
+      grupos.length ? grupos.map(([k, titulo, desc, msg, link], i) => h('details', { open: !inicio && i === 0 },
         h('summary', null, h('span', null, titulo), h('b', null, al[k].length)),
-        al[k].map((a) => h('div', { class: 'ges-alerta' }, h('a', { href: linkFicha(a) }, h('strong', null, a.exibir), h('small', null, desc(a))), msg ? botaoWhats(a, msg(a)) : null))))
+        al[k].map((a) => h('div', { class: 'ges-alerta' }, h('a', { href: link ? link(a) : linkFicha(a) }, h('strong', null, a.exibir), h('small', null, desc(a))), msg ? botaoWhats(a, msg(a)) : null))))
         : h('p', { class: 'muted' }, 'Tudo em dia por aqui.'));
   }
 
@@ -539,14 +630,13 @@ export function criarGestao({ pagina, girando, app, primeiroNome }) {
     const main = pagina({ titulo: 'Painel', nav: 'treinadora' });
     girando(main);
     const hoje = hojeISO();
-    let todos, pags, metas, resumo;
+    let todos, pags, metas, resumo, rotinas;
     try {
-      [todos, pags, metas, resumo] = await Promise.all([carregar(), dados.listarPagamentos(), dados.obterMetas(), dados.resumoAlunos()]);
+      [todos, pags, metas, resumo, rotinas] = await Promise.all([carregar(), dados.listarPagamentos(), dados.obterMetas(), dados.resumoAlunos(), fimDasRotinas().catch(() => null)]);
     } catch (e) { if (naoAtivada(e)) return limpar(main, avisoAtivar()); throw e; }
     const recentes = await dados.checkinsDesde(somarDias(hoje, -27));
-    const ultimo = {};
-    Object.entries(resumo).forEach(([k, r]) => { if (r.ultimoCheckin) ultimo[k] = r.ultimoCheckin; });
-    const fichas = todos.filter((a) => a.id);
+    const ultimo = ultimos(resumo);
+    const fichas = todos.filter((a) => a.id && ehAluno(a));
     const corpo = h('div', { class: 'painel painel-geral' });
 
     const desenhar = () => {
@@ -568,7 +658,9 @@ export function criarGestao({ pagina, girando, app, primeiroNome }) {
         : [pico('entradas').length < 4 ? `Mais gente entra em ${lista(pico('entradas'))}.` : null,
           c.nSaidas >= 5 && pico('saidas').length < 4 ? `Mais gente sai em ${lista(pico('saidas'))}.` : null].filter(Boolean).join(' ') || 'As entradas e saídas estão bem distribuídas no ano.';
 
+      const semValor = alunos.filter((a) => ativo(a, hoje) && !a.dupla_pagante && !permuta(a) && !a.valor).length;
       limpar(corpo,
+        semValor ? h('p', { class: 'aviso-parcial' }, `Os números de dinheiro estão incompletos: ${semValor} de ${plural(c.ativos, 'aluno ativo', 'alunos ativos')} ${semValor === 1 ? 'está' : 'estão'} sem o valor do plano. Veja em "Fichas para completar".`) : null,
         h('div', { class: 'kpis' },
           kpi('Receita recorrente', cheio(c.recorrente), metaRec ? `${pct(c.recorrente / metaRec)} da meta de ${reais(metaRec)}` : 'por mês, com os alunos ativos', 'heroi'),
           kpi('Alunos ativos', c.ativos, visao === 'todos' ? `${plural(c.presencial, 'presencial', 'presenciais')} · ${c.online} online` : null),
@@ -579,7 +671,7 @@ export function criarGestao({ pagina, girando, app, primeiroNome }) {
           kpi('Tempo como aluno', c.permanencia === null ? '—' : `${num(c.permanencia, 1)} meses`, c.permanenciaEx === null ? 'em média' : `quem saiu ficou ${num(c.permanenciaEx, 1)}`),
           visao !== 'online' ? kpi('Valor por hora', cheio(c.porHora), metaHora ? `presencial · meta ${reais(metaHora)}` : 'presencial', c.porHora && metaHora && c.porHora < metaHora * 0.9 ? 'ruim' : '') : null,
           combinados ? kpi('Assiduidade', pct(feitos / combinados), 'treinos feitos no app, 4 semanas') : null),
-        blocoAlertas(alunos, ultimo, metas, hoje),
+        blocoAlertas(alunos, ultimo, metas, hoje, rotinas),
         cartaoGrafico('Receita recebida', 'Pagamentos registrados, últimos 12 meses',
           colunas({ rotulos: rotMes, longos, empilhado: true, fmt: cheio, eixo: (v) => (v >= 10000 ? `${num(v / 1000, v % 1000 ? 1 : 0)} mil` : num(v)), ref: metaRec ? { nome: 'Meta', valor: metaRec } : null,
             series: ['presencial', 'online'].filter((m) => visao === 'todos' || visao === m).map((m) => ({ nome: NOME_MOD[m], cor: COR[m], valores: c.meses.map((x) => x[m]) })) })),
@@ -603,5 +695,5 @@ export function criarGestao({ pagina, girando, app, primeiroNome }) {
     desenhar();
   }
 
-  return { listaAlunos, abaFicha, telaFicha, telaPainel };
+  return { listaAlunos, abaFicha, telaFicha, telaPainel, telaAcessos };
 }

@@ -1175,3 +1175,9 @@ body.dlg-open { overflow: hidden; }
 .privacidade h2:first-child { margin-top: 0; }
 .privacidade a { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
 .footer__copy a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+
+/* --- planos: no celular, o plano em destaque vem primeiro --- */
+@media (max-width: 920px) { .plan--featured { order: -1; } }
+.plans__fine a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.band__inner--presencial { margin-top: 22px; }
+.band__inner--presencial .btn { display: inline-flex; align-items: center; justify-content: center; gap: .6em; }

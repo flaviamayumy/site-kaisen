@@ -1,14 +1,17 @@
 // KAISEN · Área do aluno — login, área da treinadora e as abas do aluno.
-import { dados, MODO_DEMO, hojeISO, traduzirErro, blocosDe, duplicarRotina, treinoAtual } from './dados.js?v=31';
+import { dados, MODO_DEMO, hojeISO, traduzirErro, blocosDe, duplicarRotina, treinoAtual } from './dados.js?v=32';
 import {
   h, limpar, icone, aviso, confirmar, acao, campo, dataBR, videoYoutube, idYoutube, nomeExibicao, vazio,
-  videoPlayer, temVideo, miniaturaVideo, ehArquivoVideo, escolherExercicio, formulario, menuPontos, autocompletar, filtrar, fotosAmpliaveis, editarFoto, semAcento
-} from './ui.js?v=31';
-import { criarGestao } from './gestao.js?v=31';
+  videoPlayer, temVideo, janela, miniaturaVideo, ehArquivoVideo, escolherExercicio, formulario, menuPontos, autocompletar, filtrar, graficoLinha, fotosAmpliaveis, editarFoto, semAcento
+} from './ui.js?v=32';
+import { criarGestao } from './gestao.js?v=32';
 
 const CFG = window.APP_CONFIG || {};
 const app = document.getElementById('app');
 let eu = null;
+let plano = null; // plano do próprio aluno (situação, vencimento, saída)
+const exAluno = () => !!(plano && plano.saida && plano.saida <= hojeISO());
+const interessado = () => !!(plano && plano.situacao === 'interessado');
 
 // ---------------------------------------------------------------------
 // Conteúdo fixo
@@ -16,6 +19,8 @@ let eu = null;
 const PERGUNTAS = [
   { k: 'objetivo', r: 'Qual é o seu principal objetivo com o treino?', t: 'area', obrig: true },
   { k: 'experiencia', r: 'Há quanto tempo você treina musculação?', t: 'select', ops: ['Nunca treinei', 'Menos de 6 meses', '6 meses a 2 anos', 'Mais de 2 anos'], obrig: true },
+  { k: 'peso', r: 'Qual é o seu peso hoje? (kg)', t: 'num', dica: 'Opcional. Entra também no seu acompanhamento de medidas.' },
+  { k: 'altura', r: 'Qual é a sua altura? (cm)', t: 'num', dica: 'Opcional.' },
   { k: 'dias', r: 'Quantos dias por semana você pode treinar?', t: 'select', ops: ['1', '2', '3', '4', '5', '6', '7'], obrig: true },
   { k: 'tempo', r: 'Quanto tempo você tem para cada treino?', t: 'select', ops: ['Até 30 min', '30 a 45 min', '45 a 60 min', 'Mais de 60 min'] },
   { k: 'local', r: 'Onde você vai treinar?', t: 'select', ops: ['Academia', 'Em casa', 'Academia e em casa', 'Ao ar livre'] },
@@ -35,10 +40,10 @@ const PERGUNTAS = [
 ];
 const ANGULOS = [['frente', 'Frente'], ['lado', 'Lado'], ['lado_braco', 'Lado · braço erguido'], ['costas', 'Costas'], ['costas_braco', 'Costas · braço erguido']];
 const NOME_ANGULO = { ...Object.fromEntries(ANGULOS), outra: 'Outra' };
-const ABAS = [['treinos', 'Treinos', 'dumbbell'], ['checkin', 'Check-in', 'calendar'], ['fotos', 'Fotos', 'camera'], ['perfil', 'Perfil', 'user']];
-const ABAS_T = [...ABAS.filter(([a]) => a !== 'perfil'), ['anamnese', 'Anamnese', 'clipboard'], ['evolucao', 'Evolução', 'fire'], ['ficha', 'Ficha', 'user']];
+const ABAS = [['treinos', 'Treinos', 'dumbbell'], ['checkin', 'Check-in', 'calendar'], ['evolucao', 'Evolução', 'chart'], ['fotos', 'Fotos', 'camera'], ['perfil', 'Perfil', 'user']];
+const ABAS_T = [...ABAS.filter(([a]) => a !== 'perfil' && a !== 'evolucao'), ['anamnese', 'Anamnese', 'clipboard'], ['evolucao', 'Evolução', 'fire'], ['ficha', 'Ficha', 'user']];
 
-const gestao = criarGestao({ pagina, girando, app, render: () => render(), primeiroNome });
+const gestao = criarGestao({ pagina, girando, app, render: () => render(), primeiroNome, blocoPlanoAlimentar });
 
 // ---------------------------------------------------------------------
 // Marca (torii em SVG, igual ao site)
@@ -125,7 +130,7 @@ function telaLogin(avisoOk) {
   const blocoGoogle = h('div', { class: 'bloco-google', hidden: true });
   telaEntrada(
     h('div', { class: 'cartao entrada-cartao' }, h('h2', null, 'Entrar'),
-      h('p', { class: 'sub' }, 'Use o e-mail e a senha que você criou no convite da sua treinadora.'), form, blocoGoogle),
+      h('p', { class: 'sub' }, 'Use o seu e-mail e senha, ou entre com o Google.'), form, blocoGoogle),
     MODO_DEMO ? h('p', { class: 'aviso-demo' }, 'Modo demonstração. Teste com ', h('b', null, 'aluno@demo.com'), ' ou ',
       h('b', null, 'treinadora@demo.com'), ', senha ', h('b', null, 'demo123'), '.') : null);
   if (avisoOk) msg(caixa, avisoOk, 'ok');
@@ -195,7 +200,7 @@ function telaConvite(token, recuperacao = false) {
   const entrar = h('button', { class: 'btn largo', type: 'button' }, recuperacao ? 'Criar nova senha' : 'Criar minha senha');
   entrar.addEventListener('click', () => carregando(entrar, async () => {
     try {
-      await dados.entrarComConvite(token);
+      await dados.entrarComConvite(await dados.abrirConvite(token));
       eu = null;
       location.hash = '#/nova-senha';
     } catch (err) { msg(caixa, traduzirErro(err)); }
@@ -261,12 +266,27 @@ function pagina({ titulo, voltar, nav = false } = {}) {
         h('button', { type: 'button', class: 'btn secundario mini-btn', onclick: () => { setModoAluna(false); location.hash = '#/'; render(); } }, icone('back', 14), ' Área da treinadora'))
       : null,
     topo,
+    faixaPendentes(),
     !voltar && titulo ? h('h1', { class: 'titulo-pagina' }, titulo) : null,
     conteudo,
     gestora ? navTreinadora() : navAluno());
   window.scrollTo(0, 0);
   return conteudo;
 }
+
+// Aviso de "sem internet" e do que ainda está guardado só no celular
+function textoPendentes() {
+  const n = dados.pendentes();
+  if (n) return navigator.onLine ? `${n === 1 ? '1 registro guardado' : `${n} registros guardados`} no celular, aguardando envio.` : `Sem internet. ${n === 1 ? '1 registro guardado' : `${n} registros guardados`} no celular: vão sozinhos quando o sinal voltar.`;
+  return navigator.onLine ? '' : 'Sem internet. Você pode treinar e anotar normalmente.';
+}
+function faixaPendentes() { const t = textoPendentes(); return h('div', { class: 'faixa-pendentes', role: 'status', hidden: !t }, t); }
+function pintarPendentes() { const f = document.querySelector('.faixa-pendentes'); if (f) { const t = textoPendentes(); f.textContent = t; f.hidden = !t; } }
+window.addEventListener('kaisen-fila', pintarPendentes);
+window.addEventListener('offline', pintarPendentes);
+window.addEventListener('online', () => { pintarPendentes(); if (eu) dados.enviarPendentes().catch(() => {}).then(pintarPendentes); });
+setInterval(() => { if (eu && !document.hidden && dados.pendentes()) dados.enviarPendentes().catch(() => {}); }, 30000); // sinal fraco: tenta de novo sozinho
+document.addEventListener('visibilitychange', () => { if (!document.hidden && eu) dados.enviarPendentes().catch(() => {}); });
 
 function navAluno() {
   const atual = (location.hash.slice(2).split('/')[0]) || 'treinos';
@@ -281,7 +301,7 @@ function navTreinadora() {
   let atual = (location.hash.slice(2).split('/')[0]) || 'alunos';
   if (atual === 'aluno') atual = 'alunos';
   if (atual === 'exercicio' || atual === 'videos') atual = 'exercicios';
-  if (['feedbacks', 'notificacoes', 'ficha'].includes(atual)) atual = 'alunos';
+  if (['feedbacks', 'notificacoes', 'ficha', 'acessos'].includes(atual)) atual = 'alunos';
   const itens = [['alunos', 'Alunos', 'users'], ['painel', 'Painel', 'chart'], ['exercicios', 'Exercícios', 'dumbbell'], ['eu', 'Meus treinos', 'fire']];
   return h('nav', { class: 'abas', 'aria-label': 'Menu' },
     itens.map(([rota, rotulo, ic]) => h('a', {
@@ -325,7 +345,10 @@ async function render() {
         if (meu === renderAtual) telaAguardando(perfil);
         return;
       }
+      plano = eu.papel === 'aluno' ? await dados.meuPlano().catch(() => null) : null;
       if (meu !== renderAtual) return;
+      if (interessado()) dados.avisar('conta_nova').catch(() => {}); // o servidor avisa a treinadora uma vez só
+      dados.enviarPendentes().catch(() => {});
     }
 
     if (eu.papel === 'treinadora' && r0 === 'eu') { setModoAluna(true); location.replace('#/treinos'); return; }
@@ -340,6 +363,7 @@ async function render() {
       if (r0 === 'exercicio' && r1) return telaExercicio(r1);
       if (r0 === 'feedbacks') return telaFeedbacks(r1 === 'resolvidos');
       if (r0 === 'notificacoes') return telaNotificacoes();
+      if (r0 === 'acessos') return await gestao.telaAcessos();
       return telaAlunos();
     }
 
@@ -347,7 +371,7 @@ async function render() {
     if (r0 === 'treino' && r1) return telaTreinoDoAluno(r1);
     if (r0 === 'anamnese') return await abrirAba(pagina({ titulo: 'Anamnese', voltar: '#/perfil' }), 'anamnese', eu, false);
     const aba = ABAS.some(([a]) => a === r0) ? r0 : 'treinos';
-    const titulos = { treinos: primeiroNome(eu) ? `Olá, ${primeiroNome(eu)}!` : 'Seus treinos', checkin: 'Check-in', fotos: 'Antes e depois', perfil: 'Seu perfil' };
+    const titulos = { treinos: primeiroNome(eu) ? `Olá, ${primeiroNome(eu)}!` : 'Seus treinos', checkin: 'Check-in', evolucao: 'Sua evolução', fotos: 'Antes e depois', perfil: 'Seu perfil' };
     const main = pagina({ titulo: titulos[aba], nav: true });
     await abrirAba(main, aba, eu, false);
   } catch (e) {
@@ -368,14 +392,14 @@ async function abrirAba(el, aba, aluno, souTreinadora, sub) {
   if (aba === 'fotos') return abaFotos(el, aluno, souTreinadora);
   if (aba === 'perfil') return abaPerfil(el, aluno);
   if (aba === 'anamnese') return abaAnamnese(el, aluno, souTreinadora);
-  if (aba === 'evolucao') return abaEvolucao(el, aluno);
+  if (aba === 'evolucao') return souTreinadora ? abaEvolucao(el, aluno) : abaMinhaEvolucao(el, aluno);
   if (aba === 'ficha' && souTreinadora) return gestao.abaFicha(el, aluno);
 }
 
 // ---------------------------------------------------------------------
 // TREINADORA: início
 // ---------------------------------------------------------------------
-// ---------- notificações (treinadora) ----------
+// ---------- notificações (treinadora e aluno) ----------
 const URL_NOTIF = () => String(CFG.supabaseUrl || '').replace(/\/$/, '') + '/functions/v1/notificar';
 function b64uParaBytes(t) { const s = atob(t.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((t.length + 3) % 4)); return Uint8Array.from(s, (c) => c.charCodeAt(0)); }
 const ehIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -411,14 +435,15 @@ async function testarNotificacao() {
 
 function cartaoNotificacoes() {
   const caixa = h('div', { class: 'cartao notif' });
+  const deAluno = eu && eu.papel === 'aluno';
   const desenhar = async () => {
     const st = await estadoNotificacoes();
     if (st === 'demo' || st === 'sem-suporte') { caixa.remove(); return; }
-    const titulo = h('div', { class: 'notif-topo' }, icone('sino', 20), h('strong', null, 'Notificações de treino'));
+    const titulo = h('div', { class: 'notif-topo' }, icone('sino', 20), h('strong', null, deAluno ? 'Avisos no celular' : 'Notificações de treino'));
     if (st === 'ativo') {
       const teste = h('button', { class: 'btn secundario mini-btn', type: 'button' }, 'Enviar teste');
       teste.addEventListener('click', () => acao(teste, async () => { await testarNotificacao(); aviso('Teste enviado! Confira a notificação.'); }));
-      limpar(caixa, titulo, h('p', { class: 'sub' }, 'Ativadas neste aparelho ✓ Você recebe um aviso quando um aluno finaliza o treino, com o comentário dele.'), teste);
+      limpar(caixa, titulo, h('p', { class: 'sub' }, deAluno ? 'Ativados neste aparelho ✓ Você recebe um aviso quando a Flávia responder ou atualizar o seu treino.' : 'Ativadas neste aparelho ✓ Você recebe um aviso quando um aluno finaliza o treino, com o comentário dele.'), teste);
       caixa.classList.add('notif-ok');
     } else if (st === 'instalar') {
       limpar(caixa, titulo, h('p', { class: 'sub' }, 'No iPhone, as notificações só funcionam com o app instalado: no Safari, toque em Compartilhar → Adicionar à Tela de Início e abra pelo ícone.'));
@@ -427,7 +452,7 @@ function cartaoNotificacoes() {
     } else {
       const ativar = h('button', { class: 'btn pequeno', type: 'button' }, icone('sino', 16), ' Ativar notificações');
       ativar.addEventListener('click', () => acao(ativar, async () => { await ativarNotificacoes(); aviso('Notificações ativadas!'); await desenhar(); }));
-      limpar(caixa, titulo, h('p', { class: 'sub' }, 'Receba um aviso no celular quando um aluno finalizar o treino, igual ao MFit.'), ativar);
+      limpar(caixa, titulo, h('p', { class: 'sub' }, deAluno ? 'Saiba na hora quando a Flávia responder ou atualizar o seu treino.' : 'Receba um aviso no celular quando um aluno finalizar o treino, igual ao MFit.'), ativar);
     }
   };
   desenhar();
@@ -482,7 +507,7 @@ async function mensagemAluno(aluno, aoMudar) {
     fundoFechar();
     try {
       if (tel.value.trim() !== anteriorTel) { await dados.atualizarPerfil(aluno.id, { telefone: tel.value.trim() }); aluno.telefone = tel.value.trim() || null; }
-      if (modelo[2] && pedir.checked) await dados.pedirRefazerAnamnese(aluno.id);
+      if (modelo[2] && pedir.checked) { await dados.pedirRefazerAnamnese(aluno.id); dados.avisar('anamnese', { aluno_id: aluno.id }).catch(() => {}); }
       if (aoMudar) aoMudar();
     } catch (e) { aviso(traduzirErro(e), 'erro'); }
   };
@@ -569,7 +594,7 @@ async function telaFeedbacks(resolvidos) {
     responder.addEventListener('click', async () => {
       const txt = h('textarea', { rows: 4, placeholder: `Escreva para ${primeiroNome(c.aluno || {}) || 'o aluno'}…` }); txt.value = c.resposta || '';
       const ok = await formulario({ titulo: `Responder ${primeiroNome(c.aluno || {}) || ''}`.trim(), corpo: [c.nota ? h('p', { class: 'fb-citacao' }, `“${c.nota}”`) : null, campo('Sua resposta', txt)],
-        textoOk: 'Enviar', validar: () => (txt.value.trim() ? null : 'Escreva a resposta.'), salvar: () => dados.responderCheckin(c.id, txt.value.trim()) });
+        textoOk: 'Enviar', validar: () => (txt.value.trim() ? null : 'Escreva a resposta.'), salvar: async () => { await dados.responderCheckin(c.id, txt.value.trim()); dados.avisar('resposta', { checkin_id: c.id }).catch(() => {}); } });
       if (ok) { aviso('Resposta enviada! O aluno vê no check-in dele.'); recarregar(); }
     });
     const resolver = h('button', { type: 'button', class: 'btn largo secundario' }, resolvidos ? 'Voltar para pendentes' : 'Resolver');
@@ -668,8 +693,95 @@ async function telaAlunoDaTreinadora(id, aba, sub) {
 // ---------------------------------------------------------------------
 // ABA TREINOS
 // ---------------------------------------------------------------------
+const SITE = 'https://www.flaviamayumi.com.br';
+const linkFlavia = (texto) => `https://wa.me/${WHATS_TREINADORA}?text=${encodeURIComponent(texto)}`;
+const NOMES_PLANO = { mensal: 'Mensal', bimestral: 'Bimestral', trimestral: 'Trimestral', semestral: 'Semestral' };
+function telaExAluno() {
+  return [h('div', { class: 'cartao' }, h('h2', null, 'Seu acompanhamento terminou'),
+    h('p', null, `Seu plano foi encerrado em ${dataBR(plano.saida)}. Os treinos ficam disponíveis só durante o acompanhamento, mas o seu histórico continua aqui: check-ins, evolução e fotos.`),
+    h('div', { class: 'linha-botoes' },
+      h('a', { class: 'btn', target: '_blank', rel: 'noopener', href: linkFlavia('Oi, Flávia! Quero voltar a treinar com você.') }, icone('chat', 16), ' Quero voltar'),
+      h('a', { class: 'btn secundario', href: `${SITE}/planos.html`, target: '_blank', rel: 'noopener' }, 'Ver planos'))),
+  h('a', { class: 'cartao alerta-cartao', href: '#/evolucao' }, icone('chart'), h('span', null, h('strong', null, 'Ver minha evolução'), h('small', null, 'Cargas, medidas e feedbacks')))];
+}
+function cartaoInteressado() {
+  return h('div', { class: 'cartao' }, h('h2', null, 'Sua conta está pronta'),
+    h('p', null, 'Você ainda não tem um plano ativo. Escolha o seu e a Flávia monta o treino por aqui.'),
+    h('div', { class: 'linha-botoes' },
+      h('a', { class: 'btn', href: `${SITE}/planos.html`, target: '_blank', rel: 'noopener' }, 'Ver planos'),
+      h('a', { class: 'btn secundario', target: '_blank', rel: 'noopener', href: linkFlavia('Oi, Flávia! Criei a minha conta no app e quero começar.') }, icone('chat', 16), ' Falar com a Flávia')),
+    h('small', { class: 'muted' }, `Já é aluno? Avise a Flávia que você entrou com ${eu.email}.`));
+}
+const cobravel = () => !!(plano && plano.vencimento && NOMES_PLANO[plano.plano] && !interessado() && !exAluno());
+// Perto do fim do plano, aparece também na tela de treinos
+function avisoPlano() {
+  if (!cobravel() || plano.plano === 'mensal') return null;
+  const dias = diasEntre(hojeISO(), plano.vencimento);
+  if (dias > 15) return null;
+  return h('a', { class: 'cartao alerta-cartao', href: '#/perfil' }, icone('calendar'), h('span', null,
+    h('strong', null, dias < 0 ? 'Seu plano terminou' : dias === 0 ? 'Seu plano termina hoje' : `Seu plano termina em ${dias} dia${dias === 1 ? '' : 's'}`),
+    h('small', null, 'Toque para ver como renovar. Se já renovou, é só aguardar a atualização.')));
+}
+function cartaoMeuPlano() {
+  if (!cobravel()) return null;
+  const mensal = plano.plano === 'mensal';
+  return h('div', { class: 'cartao' }, h('h2', { class: 'secao' }, 'Seu plano'),
+    h('p', null, h('strong', null, NOMES_PLANO[plano.plano]), ` · ${mensal ? 'próximo vencimento' : plano.vencimento < hojeISO() ? 'foi até' : 'vai até'} ${dataBR(plano.vencimento)}`),
+    h('div', { class: 'linha-botoes' },
+      plano.modalidade === 'online' ? h('a', { class: 'btn pequeno', href: `${SITE}/planos.html`, target: '_blank', rel: 'noopener' }, 'Renovar pelo site') : null,
+      h('a', { class: 'btn pequeno secundario', target: '_blank', rel: 'noopener', href: linkFlavia('Oi, Flávia! Queria falar sobre o meu plano.') }, icone('chat', 16), ' Falar com a Flávia')));
+}
+
+// ---------- plano alimentar (PDF enviado pela treinadora) ----------
+async function abrirPlano(x) {
+  // a aba abre já no toque: depois da espera o celular bloquearia
+  const aba = window.open('', '_blank');
+  try { const url = await dados.urlPlanoAlimentar(x); if (aba) aba.location.href = url; else location.href = url; } catch (e) { if (aba) aba.close(); throw e; }
+}
+async function planoAlimentarDoAluno(el, aluno) {
+  const l = await dados.listarPlanosAlimentares(aluno.id);
+  if (!l.length) return limpar(el);
+  const abrir = (x, cls, rot) => { const b = h('button', { type: 'button', class: cls }, rot); b.addEventListener('click', () => acao(b, () => abrirPlano(x))); return b; };
+  limpar(el, h('h2', { class: 'secao-titulo' }, icone('clipboard', 18), ' Plano alimentar'),
+    h('div', { class: 'cartao' }, h('strong', null, l[0].nome), h('p', { class: 'muted' }, `Enviado em ${dataBR(l[0].created_at, true)}`), abrir(l[0], 'btn pequeno', 'Abrir PDF'),
+      l.length > 1 ? h('details', { class: 'anteriores' }, h('summary', null, `Anteriores (${l.length - 1})`), l.slice(1).map((x) => abrir(x, 'link', `${x.nome} · ${dataBR(x.created_at, true)}`))) : null));
+}
+// na ficha, para a treinadora
+function blocoPlanoAlimentar(alunoId) {
+  const caixa = h('div', { class: 'cartao' });
+  const desenhar = async () => {
+    const l = await dados.listarPlanosAlimentares(alunoId);
+    const arq = h('input', { type: 'file', accept: 'application/pdf,.pdf', class: 'arquivo-escondido', id: 'arquivo-plano' });
+    const enviar = h('button', { type: 'button', class: 'btn pequeno', onclick: () => arq.click() }, icone('upload', 16), l.length ? ' Enviar nova versão' : ' Enviar PDF');
+    arq.addEventListener('change', () => {
+      const f = arq.files[0]; if (!f) return;
+      if (f.type !== 'application/pdf' && !/\.pdf$/i.test(f.name)) return aviso('O arquivo precisa ser um PDF.', 'erro');
+      if (f.size > 15 * 1024 * 1024) return aviso('O PDF passa de 15 MB. Salve em um tamanho menor e tente de novo.', 'erro');
+      acao(enviar, async () => {
+        await dados.enviarPlanoAlimentar(alunoId, f.name.replace(/\.pdf$/i, '').slice(0, 120) || 'Plano alimentar', f);
+        dados.avisar('plano', { aluno_id: alunoId }).catch(() => {});
+        aviso('Plano alimentar enviado! O aluno já vê no app.');
+        await desenhar();
+      });
+    });
+    limpar(caixa, h('h2', null, 'Plano alimentar'), l.length ? null : h('p', { class: 'muted' }, 'Envie o PDF e o aluno abre na aba Treinos.'),
+      l.map((x, i) => h('div', { class: 'ges-pag' },
+        h('span', null, h('strong', null, x.nome), h('small', null, `${i ? 'Anterior' : 'Atual'} · ${dataBR(x.created_at, true)}`)),
+        h('span', { class: 'linha-botoes' },
+          h('button', { type: 'button', class: 'btn secundario mini-btn', onclick: () => abrirPlano(x).catch((e) => aviso(traduzirErro(e), 'erro')) }, 'Abrir'),
+          h('button', { type: 'button', class: 'btn-icone mini', 'aria-label': `Apagar ${x.nome}`, onclick: async () => {
+            if (!(await confirmar(`Apagar "${x.nome}"? O aluno deixa de ver este PDF e não dá para desfazer.`, 'Apagar'))) return;
+            acao(null, async () => { await dados.excluirPlanoAlimentar(x); aviso('PDF apagado.'); await desenhar(); });
+          } }, icone('trash', 16))))),
+      arq, h('div', { class: 'linha-botoes' }, enviar));
+  };
+  desenhar().catch((e) => limpar(caixa, h('h2', null, 'Plano alimentar'), h('p', { class: 'muted' }, traduzirErro(e))));
+  return caixa;
+}
+
 async function abaTreinos(el, aluno, souT, sub) {
-  const [treinos, anamnese] = await Promise.all([dados.listarTreinos(aluno.id), souT ? null : dados.obterAnamnese(aluno.id)]);
+  const [treinos, anamnese] = await Promise.all([dados.listarTreinos(aluno.id), souT ? null : dados.situacaoAnamnese(aluno.id)]);
+  if (!souT && exAluno()) return limpar(el, telaExAluno());
   if (!souT) {
     const ativos = treinos.filter(treinoAtual);
     // agrupa por rotina (só aparece a(s) rotina(s) atual(is))
@@ -681,7 +793,10 @@ async function abaTreinos(el, aluno, souT, sub) {
       g.treinos.push(t);
     });
     const aero = h('div', { class: 'aero-aluno' });
+    const alimentar = h('div', { class: 'aero-aluno' });
     limpar(el,
+      interessado() ? cartaoInteressado() : null,
+      avisoPlano(),
       !aluno.nome || (!anamnese && !aluno.telefone) ? h('a', { class: 'cartao alerta-cartao', href: '#/perfil' }, icone('user'),
         h('span', null, h('strong', null, 'Complete seu perfil'), h('small', null, 'Confira seu nome, pronomes e WhatsApp.'))) : null,
       !anamnese ? h('a', { class: 'cartao alerta-cartao', href: '#/anamnese' }, icone('clipboard'),
@@ -694,9 +809,10 @@ async function abaTreinos(el, aluno, souT, sub) {
         h('div', { class: 'lista grade-larga' }, g.treinos.map((t) => h('a', { class: 'cartao treino-aluno', href: `#/treino/${t.id}` },
           h('div', null, h('strong', null, t.nome), h('small', null, `${t.itens.length} exercício(s)`)),
           h('span', { class: 'play', 'aria-hidden': 'true' }, icone('play', 20)))))])
-        : vazio('Sua treinadora ainda está montando seus treinos. Eles aparecem aqui assim que ficarem prontos.'),
-      aero);
-    painelAerobico(aero, aluno, false);
+        : interessado() ? null : vazio('Sua treinadora ainda está montando seus treinos. Eles aparecem aqui assim que ficarem prontos.'),
+      aero, alimentar);
+    painelAerobico(aero, aluno, false).catch(() => {});
+    planoAlimentarDoAluno(alimentar, aluno).catch(() => {});
     return;
   }
 
@@ -745,6 +861,7 @@ async function abaTreinos(el, aluno, souT, sub) {
         h('span', { class: 'rotina-info' },
           h('strong', null, r.nome),
           h('span', { class: 'rotina-datas' }, icone('calendar', 15), ' ', periodoRotina(r)),
+          !r.arquivada && !r.excluida_em && r.fim && r.fim < hojeISO() ? h('small', { class: 'alerta-texto' }, 'Venceu. Hora de montar a próxima.') : null,
           h('small', null, [[r.objetivo, r.nivel].filter(Boolean).join(' | '), `${r.qtd} treino${r.qtd === 1 ? '' : 's'}`].filter(Boolean).join(' · ')))),
       menuPontos(ops, `Opções da rotina ${r.nome}`));
   };
@@ -766,6 +883,7 @@ async function abaTreinos(el, aluno, souT, sub) {
       const r = await dialogoRotina(aluno, null);
       if (r) location.hash = `#/aluno/${aluno.id}/rotina/${r.id}`;
     } }, icone('plus', 20), ' Criar rotina'),
+    h('button', { class: 'btn secundario pequeno', type: 'button', onclick: async () => { const r = await dialogoModelo(aluno); if (r) location.hash = `#/aluno/${aluno.id}/rotina/${r.id}`; } }, icone('list', 16), ' Usar um modelo'),
     h('div', { class: 'linha-dupla' },
       h('a', { class: 'btn-claro', href: base + '/arquivadas' }, 'Arquivadas', arquivadas.length ? h('span', { class: 'conta' }, arquivadas.length) : null),
       h('a', { class: 'btn-claro', href: base + '/excluidas' }, 'Excluídas', excluidas.length ? h('span', { class: 'conta' }, excluidas.length) : null)),
@@ -822,6 +940,47 @@ async function dialogoRotina(aluno, r, sempreNova = false) {
   });
 }
 
+// ---------- modelos: uma rotina pronta para usar com qualquer aluno ----------
+const soTreino = (t) => ({ nome: t.nome, observacoes: t.observacoes || '', itens: t.itens.map(({ id, treino_id, ordem, ...i }) => i) });
+async function salvarComoModelo(rot, treinos) {
+  if (!treinos.length) return aviso('Esta rotina ainda não tem treinos.', 'erro');
+  const nome = h('input', { value: rot.nome, required: true });
+  const ok = await formulario({ titulo: 'Salvar como modelo', textoOk: 'Salvar modelo',
+    corpo: [h('p', { class: 'muted' }, 'Guarda uma cópia dos treinos, sem o nome do aluno, para usar com outras pessoas.'), campo('Nome do modelo', nome)],
+    validar: () => (nome.value.trim() ? null : 'Dê um nome ao modelo.'),
+    salvar: () => dados.salvarModelo({ nome: nome.value.trim(), objetivo: rot.objetivo || null, nivel: rot.nivel || null, treinos: treinos.map(soTreino) }) });
+  if (ok) aviso('Modelo salvo! Ele aparece em "Usar um modelo".');
+}
+async function dialogoModelo(aluno) {
+  let modelos;
+  try { modelos = await dados.listarModelos(); } catch (e) { aviso(traduzirErro(e), 'erro'); return null; }
+  if (!modelos.length) { aviso('Você ainda não tem modelos. Abra uma rotina pronta e escolha "Salvar como modelo" no menu ⋮.'); return null; }
+  const qual = h('select', null, modelos.map((m) => h('option', { value: m.id }, `${m.nome} (${m.treinos.length} treino${m.treinos.length === 1 ? '' : 's'})`)));
+  const escolhido = () => modelos.find((m) => m.id === qual.value);
+  const f = camposRotina({ ...modelos[0], inicio: hojeISO() });
+  const [nome, , , objetivo, nivel] = f.corpo.querySelectorAll('input, select');
+  const caixaTreinos = h('small', { class: 'muted' });
+  const pintar = () => { const m = escolhido(); if (m) caixaTreinos.textContent = m.treinos.map((t) => t.nome).join(', '); };
+  qual.addEventListener('change', () => { const m = escolhido(); nome.value = m.nome; objetivo.value = m.objetivo || ''; nivel.value = m.nivel || ''; pintar(); });
+  pintar();
+  const apagar = h('button', { type: 'button', class: 'link' }, 'Excluir este modelo');
+  apagar.addEventListener('click', async () => {
+    const m = escolhido();
+    if (!m || !(await confirmar(`Excluir o modelo "${m.nome}"? As rotinas já criadas com ele continuam iguais.`, 'Excluir'))) return;
+    acao(apagar, async () => { await dados.excluirModelo(m.id); modelos = modelos.filter((x) => x !== m); qual.querySelector(`option[value="${m.id}"]`).remove(); qual.dispatchEvent(new Event(modelos.length ? 'change' : 'vazio')); aviso('Modelo excluído.'); });
+  });
+  return formulario({ titulo: 'Usar um modelo', textoOk: 'Criar rotina', corpo: h('div', { class: 'form' }, campo('Modelo', qual), caixaTreinos, apagar, f.corpo),
+    validar: () => (escolhido() ? f.validar() : 'Escolha um modelo.'),
+    salvar: async () => {
+      const m = escolhido();
+      const rot = await dados.salvarRotina({ aluno_id: aluno.id, ...f.valores() });
+      try { for (const t of m.treinos) await dados.salvarTreino({ aluno_id: aluno.id, rotina_id: rot.id, nome: t.nome, observacoes: t.observacoes }, t.itens); }
+      catch (e) { await dados.apagarRotina(rot.id).catch(() => {}); throw e; } // nada fica pela metade
+      aviso('Rotina criada! Agora é só ajustar para o aluno.');
+      return rot;
+    } });
+}
+
 function diaSeguinte(iso) {
   if (!iso) return hojeISO();
   const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + 1); return hojeISO(d);
@@ -829,7 +988,7 @@ function diaSeguinte(iso) {
 
 // Duplicar rotina (para o mesmo aluno ou para outro). A cópia não leva nenhuma referência à original.
 async function dialogoDuplicar(aluno, r) {
-  const comFicha = new Set((await dados.listarFichas()).map((f) => f.perfil_id));
+  const comFicha = new Set((await dados.listarFichas()).filter((f) => f.situacao !== 'interessado').map((f) => f.perfil_id));
   const alunos = (await dados.listarAlunos()).filter((a) => comFicha.has(a.id)); // sem contas aguardando
   const destino = h('select', null, alunos.map((a) => h('option', { value: a.id, selected: a.id === aluno.id }, nomeExibicao(a) + (a.id === aluno.id ? ' (este aluno)' : ''))));
   const f = camposRotina({ ...r, inicio: diaSeguinte(r.fim), fim: '' });
@@ -874,6 +1033,7 @@ async function telaRotina(alunoId, rotinaId) {
       menuPontos([
         ['Editar dados da rotina', async () => { if (await dialogoRotina(aluno, rot)) recarregar(); }],
         ['Duplicar', async () => { const n = await dialogoDuplicar(aluno, { ...rot, qtd: treinos.length }); if (n && n.aluno_id === alunoId) location.hash = `#/aluno/${alunoId}/rotina/${n.id}`; else if (n) recarregar(); }],
+        ['Salvar como modelo', () => salvarComoModelo(rot, treinos)],
         rot.excluida_em ? null : [rot.arquivada ? 'Reativar (voltar para atuais)' : 'Arquivar', async () => {
           await dados.marcarRotina(rot.id, { arquivada: !rot.arquivada });
           aviso(rot.arquivada ? 'Rotina reativada.' : 'Rotina arquivada.'); recarregar();
@@ -898,8 +1058,14 @@ async function telaRotina(alunoId, rotinaId) {
         acao(b, async () => { await dados.excluirTreino(t.id); aviso('Treino excluído.'); recarregar(); });
       } }, 'Excluir')));
 
+  const avisar = h('button', { class: 'btn secundario pequeno', type: 'button' }, icone('sino', 16), ' Avisar o aluno que o treino está pronto');
+  avisar.addEventListener('click', () => acao(avisar, async () => {
+    const res = await dados.avisar('treino', { aluno_id: alunoId });
+    aviso(res.enviados ? 'Aviso enviado para o celular do aluno!' : 'Este aluno ainda não ativou os avisos no app. Use o botão Mensagem para avisar pelo WhatsApp.', res.enviados ? undefined : 'erro');
+  }));
   limpar(main, cab,
     h('a', { class: 'btn largo', href: `#/aluno/${alunoId}/treino/novo/${rotinaId}` }, icone('plus', 18), ' Novo treino'),
+    status === 'Atual' && treinos.length ? avisar : null,
     treinos.length ? h('div', { class: 'lista grade-larga' }, treinos.map(cartaoTreino)) : vazio('Esta rotina ainda não tem treinos. Crie o Treino A!'));
 }
 
@@ -1220,7 +1386,30 @@ function marcarInicioTreino(tid) { try { if (!localStorage.getItem(chaveInicio(t
 function lerInicioTreino(tid) {
   try { const v = localStorage.getItem(chaveInicio(tid)); return v && Date.now() - new Date(v) < 6 * 3600 * 1000 ? v : null; } catch (e) { return null; }
 }
-function limparInicioTreino(tid) { try { localStorage.removeItem(chaveInicio(tid)); } catch (e) { /* ok */ } }
+function limparInicioTreino(tid) { try { localStorage.removeItem(chaveInicio(tid)); localStorage.removeItem(chaveFeitos(tid)); } catch (e) { /* ok */ } }
+// exercícios já marcados hoje: continuam marcados se o app fechar no meio do treino
+const chaveFeitos = (tid) => `kaisen-feitos-${tid}-${hojeISO()}`;
+function lerFeitos(tid) { try { return new Set(JSON.parse(localStorage.getItem(chaveFeitos(tid)) || '[]')); } catch (e) { return new Set(); } }
+function guardarFeitos(tid, feitos) {
+  try {
+    Object.keys(localStorage).filter((k) => /^kaisen-(feitos|inicio)-/.test(k) && !k.endsWith(hojeISO())).forEach((k) => localStorage.removeItem(k)); // dias anteriores
+    localStorage.setItem(chaveFeitos(tid), JSON.stringify([...feitos]));
+  } catch (e) { /* ok */ }
+}
+
+function escolhaIntensidade() {
+  let v = '';
+  const el = h('div', { class: 'chips intens', role: 'radiogroup', 'aria-label': 'Intensidade do treino' },
+    INTENSIDADES.map((n) => {
+      const b = h('button', { type: 'button', class: 'chip', role: 'radio', 'aria-checked': 'false' }, n);
+      b.addEventListener('click', () => {
+        v = v === n ? '' : n;
+        el.querySelectorAll('.chip').forEach((x) => { const on = x.textContent === v; x.classList.toggle('ativo', on); x.setAttribute('aria-checked', String(on)); });
+      });
+      return b;
+    }));
+  return { el, valor: () => v };
+}
 
 async function telaTreinoDoAluno(tid) {
   const main = pagina({ titulo: 'Treino', voltar: '#/treinos' });
@@ -1229,7 +1418,8 @@ async function telaTreinoDoAluno(tid) {
   if (!treino) return limpar(main, vazio('Treino não encontrado.'));
   app.querySelector('.titulo-topo').textContent = treino.nome;
   const jaFezHoje = checkins.some((c) => c.dia === hojeISO());
-  const feitos = new Set();
+  const ids = new Set(treino.itens.map((i) => i.id));
+  const feitos = new Set([...lerFeitos(tid)].filter((id) => ids.has(id)));
   const progresso = h('div', { class: 'progresso', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': treino.itens.length });
   const atualizar = () => {
     progresso.setAttribute('aria-valuenow', feitos.size);
@@ -1239,9 +1429,9 @@ async function telaTreinoDoAluno(tid) {
 
   const cartoes = treino.itens.map((it, n) => {
     const area = h('div');
-    const cartao = h('div', { class: 'cartao exec' });
-    const check = h('input', { type: 'checkbox', 'aria-label': `Marcar ${it.exercicio} como feito`,
-      onchange: (e) => { if (e.target.checked) feitos.add(n); else feitos.delete(n); cartao.classList.toggle('feito', e.target.checked); atualizar(); } });
+    const cartao = h('div', { class: 'cartao exec' + (feitos.has(it.id) ? ' feito' : '') });
+    const check = h('input', { type: 'checkbox', checked: feitos.has(it.id), 'aria-label': `Marcar ${it.exercicio} como feito`,
+      onchange: (e) => { if (e.target.checked) feitos.add(it.id); else feitos.delete(it.id); guardarFeitos(tid, feitos); cartao.classList.toggle('feito', e.target.checked); atualizar(); } });
     const desenharCartao = () => {
     limpar(area);
     const linhas = blocosDe(it);
@@ -1282,21 +1472,12 @@ async function telaTreinoDoAluno(tid) {
   });
 
   const nota = h('textarea', { rows: 2, placeholder: 'Como foi o treino? (opcional)' });
-  let intensidade = '';
-  const intens = h('div', { class: 'chips intens', role: 'radiogroup', 'aria-label': 'Intensidade do treino' },
-    INTENSIDADES.map((n) => {
-      const b = h('button', { type: 'button', class: 'chip', role: 'radio', 'aria-checked': 'false' }, n);
-      b.addEventListener('click', () => {
-        intensidade = intensidade === n ? '' : n;
-        intens.querySelectorAll('.chip').forEach((x) => { const on = x.textContent === intensidade; x.classList.toggle('ativo', on); x.setAttribute('aria-checked', String(on)); });
-      });
-      return b;
-    }));
+  const intens = escolhaIntensidade();
   const concluir = h('button', { class: 'btn largo destaque', type: 'button' }, icone('check', 18), ' Concluir e fazer check-in');
   concluir.addEventListener('click', () => acao(concluir, async () => {
-    await dados.fazerCheckin({ dia: hojeISO(), treino, nota: nota.value.trim(), intensidade: intensidade || null, inicio: lerInicioTreino(tid), fim: new Date().toISOString() });
+    const ck = await dados.fazerCheckin({ dia: hojeISO(), treino, nota: nota.value.trim(), intensidade: intens.valor() || null, inicio: lerInicioTreino(tid), fim: new Date().toISOString() });
     limparInicioTreino(tid);
-    aviso('Check-in feito! Mandou bem 💪');
+    aviso(ck && ck.pendente ? 'Check-in guardado no celular. Ele é enviado quando a internet voltar 💪' : 'Check-in feito! Mandou bem 💪');
     location.hash = '#/checkin';
   }));
 
@@ -1305,31 +1486,46 @@ async function telaTreinoDoAluno(tid) {
     progresso, h('div', { class: 'lista grade-larga' }, cartoes),
     jaFezHoje
       ? h('div', { class: 'cartao ok-cartao' }, icone('check'), h('span', null, 'Você já fez o check-in de hoje. Bom trabalho!'))
-      : h('div', { class: 'cartao form' }, h('h2', null, 'Terminou?'), h('label', { class: 'rotulo' }, 'Como foi a intensidade?'), intens, campo('Comentário para a treinadora', nota), concluir));
+      : h('div', { class: 'cartao form' }, h('h2', null, 'Terminou?'), h('label', { class: 'rotulo' }, 'Como foi a intensidade?'), intens.el, campo('Comentário para a treinadora', nota), concluir));
   if (!jaFezHoje) marcarInicioTreino(tid);
   atualizar();
 }
 
+// Conta pelo relógio (não por "tiques"): se a tela apagar, o tempo continua certo na volta
 function cronometro(segundos) {
-  let resta = segundos;
-  const numero = h('div', { class: 'cron-numero', 'aria-live': 'polite' }, resta);
+  let fim = Date.now() + segundos * 1000, trava = null, t = null;
+  const resta = () => Math.ceil((fim - Date.now()) / 1000);
+  // o som precisa nascer no toque, senão o iPhone não toca
+  let som = null; try { som = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { /* sem som */ }
+  const numero = h('div', { class: 'cron-numero', role: 'timer' }, segundos);
   const fundo = h('div', { class: 'cron-fundo', role: 'dialog', 'aria-label': 'Cronômetro de descanso' },
     h('div', { class: 'cron' }, h('p', null, 'Descanso'), numero,
       h('div', { class: 'linha-botoes centro' },
-        h('button', { class: 'btn secundario', onclick: () => { resta += 15; numero.textContent = resta; } }, '+15s'),
-        h('button', { class: 'btn', onclick: () => fechar() }, 'Pular'))));
-  const t = setInterval(() => {
-    resta -= 1;
-    numero.textContent = Math.max(resta, 0);
-    if (resta <= 0) { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); bip(); fechar(); }
-  }, 1000);
-  function fechar() { clearInterval(t); fundo.remove(); }
+        h('button', { class: 'btn secundario', type: 'button', onclick: () => { fim += 15000; pintar(); } }, '+15s'),
+        h('button', { class: 'btn', type: 'button', onclick: () => fechar() }, 'Pular'))));
+  const segurarTela = () => { if (navigator.wakeLock && !document.hidden) navigator.wakeLock.request('screen').then((w) => { if (fundo.isConnected) trava = w; else w.release(); }).catch(() => {}); };
+  const fechar = janela(() => {
+    clearInterval(t); document.removeEventListener('visibilitychange', aoVoltar); fundo.remove();
+    if (trava) trava.release().catch(() => {});
+    if (som) setTimeout(() => som.close().catch(() => {}), 800);
+  });
+  function pintar() {
+    const n = resta();
+    numero.textContent = Math.max(n, 0);
+    if (n > 0) return;
+    if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+    bip(som); fechar();
+  }
+  function aoVoltar() { if (!document.hidden) { segurarTela(); pintar(); } }
+  document.addEventListener('visibilitychange', aoVoltar);
   document.body.append(fundo);
+  segurarTela();
+  t = setInterval(pintar, 250);
 }
-function bip() {
+function bip(ctx) {
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const o = ctx.createOscillator(); o.frequency.value = 880; o.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.25);
+    if (ctx.state === 'suspended') ctx.resume();
+    const o = ctx.createOscillator(); o.frequency.value = 880; o.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.35);
   } catch { /* sem som */ }
 }
 
@@ -1352,7 +1548,7 @@ async function abaCheckin(el, aluno, souT) {
   const naSemana = checkins.filter((c) => c.dia >= semana && c.dia <= hoje).length;
   const noMes = checkins.filter((c) => c.dia.startsWith(mesAtual)).length;
 
-  let mesVisto = mesAtual;
+  let mesVisto = mesAtual, marcarDia = null; // marcarDia: o aluno toca num dia vazio e marca o treino que esqueceu
   const calendarioEl = h('div', { class: 'cartao calendario' });
   const detalhe = h('div', { 'aria-live': 'polite' });
   const desenharCalendario = () => {
@@ -1370,7 +1566,8 @@ async function abaCheckin(el, aluno, souT) {
       celulas.push(c
         ? h('button', { class: classes, type: 'button', 'aria-label': `${d}: treinou${c.treino_nome ? ' — ' + c.treino_nome : ''}`,
           onclick: () => limpar(detalhe, cartaoCheckin(c)) }, d)
-        : h('span', { class: classes }, d));
+        : marcarDia && iso <= hoje ? h('button', { class: classes, type: 'button', 'aria-label': `${d}: marcar treino`, onclick: () => marcarDia(iso) }, d)
+          : h('span', { class: classes }, d));
     }
     const proximoBloqueado = mesVisto >= mesAtual;
     limpar(calendarioEl,
@@ -1391,7 +1588,7 @@ async function abaCheckin(el, aluno, souT) {
     const podeApagar = true;
     return h('div', { class: 'cartao checkin-item' },
       h('div', { class: 'treino-topo' },
-        h('div', null, h('strong', null, dataBR(c.dia)), h('small', null, c.treino_nome || 'Treino livre')),
+        h('div', null, h('strong', null, dataBR(c.dia)), h('small', null, c.treino_nome || 'Treino livre', c.pendente ? ' · aguardando internet' : '')),
         podeApagar ? h('button', { class: 'btn-icone perigo', type: 'button', 'aria-label': 'Apagar check-in', onclick: async (e) => {
           const b = e.currentTarget;
           if (!(await confirmar(`Apagar o check-in de ${dataBR(c.dia)}?`, 'Apagar'))) return;
@@ -1404,28 +1601,31 @@ async function abaCheckin(el, aluno, souT) {
   }
 
   let formulario = null;
-  if (!souT) {
-    if (porDia.has(hoje)) {
-      formulario = h('div', { class: 'cartao ok-cartao' }, icone('check'), h('span', null, 'Check-in de hoje feito! Volte amanhã 🔥'));
-    } else {
-      const ativos = treinos.filter((t) => !t.arquivado);
-      const dia = h('input', { type: 'date', value: hoje, max: hoje });
-      const qual = h('select', null, ativos.map((t) => h('option', { value: t.id }, t.nome)), h('option', { value: '' }, 'Outro treino / atividade'));
-      const nota = h('textarea', { rows: 2, placeholder: 'Como foi? (opcional)' });
-      const botao = h('button', { class: 'btn largo destaque', type: 'submit' }, icone('check', 18), ' Fazer check-in');
-      formulario = h('form', { class: 'cartao form', onsubmit: (e) => {
-        e.preventDefault();
-        if (!dia.value || dia.value > hoje) return aviso('Escolha uma data até hoje.', 'erro');
-        acao(botao, async () => {
-          await dados.fazerCheckin({ dia: dia.value, treino: ativos.find((t) => t.id === qual.value) || null, nota: nota.value.trim() });
-          aviso('Check-in feito! 💪');
-          abrirAba(el, 'checkin', aluno, souT);
-        });
-      } },
-        h('h2', null, 'Treinou? Marque aqui'),
-        h('div', { class: 'grade-campos' }, campo('Dia', dia), campo('Qual treino', qual)),
-        campo('Comentário', nota), botao);
-    }
+  if (!souT && !exAluno()) {
+    const ativos = treinos.filter((t) => !t.arquivado);
+    const feitoHoje = porDia.has(hoje);
+    const dia = h('input', { type: 'date', value: feitoHoje ? '' : hoje, max: hoje });
+    const qual = h('select', null, ativos.map((t) => h('option', { value: t.id }, t.nome)), h('option', { value: '' }, 'Outro treino / atividade'));
+    const nota = h('textarea', { rows: 2, placeholder: 'Como foi? (opcional)' });
+    const intens = escolhaIntensidade();
+    const botao = h('button', { class: 'btn largo destaque', type: 'submit' }, icone('check', 18), ' Fazer check-in');
+    const form = h('form', { class: 'cartao form', hidden: feitoHoje, onsubmit: (e) => {
+      e.preventDefault();
+      if (!dia.value || dia.value > hoje) return aviso('Escolha uma data até hoje.', 'erro');
+      if (porDia.has(dia.value)) return aviso(`Você já fez o check-in de ${dataBR(dia.value)}.`, 'erro');
+      acao(botao, async () => {
+        const ck = await dados.fazerCheckin({ dia: dia.value, treino: ativos.find((t) => t.id === qual.value) || null, nota: nota.value.trim(), intensidade: intens.valor() || null });
+        aviso(ck && ck.pendente ? 'Check-in guardado no celular. Ele é enviado quando a internet voltar 💪' : 'Check-in feito! 💪');
+        abrirAba(el, 'checkin', aluno, souT);
+      });
+    } },
+      h('h2', null, feitoHoje ? 'Marcar outro dia' : 'Treinou? Marque aqui'),
+      h('div', { class: 'grade-campos' }, campo('Dia', dia), campo('Qual treino', qual)),
+      h('label', { class: 'rotulo' }, 'Como foi a intensidade?'), intens.el,
+      campo('Comentário', nota), botao);
+    marcarDia = (iso) => { dia.value = iso; form.hidden = false; form.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+    formulario = [feitoHoje ? h('div', { class: 'cartao ok-cartao' }, icone('check'), h('span', null, 'Check-in de hoje feito! Volte amanhã 🔥')) : null,
+      form, h('small', { class: 'muted' }, 'Esqueceu de marcar um treino? Toque no dia no calendário.')];
   }
 
   limpar(el, h('div', { class: 'ck-tela' }, h('div', { class: 'ck-col' },
@@ -1565,7 +1765,7 @@ async function abaFotos(el, aluno, souT) {
   limpar(el,
     comparacao,
     datas.length === 1 ? h('p', { class: 'muted centro' }, 'Quando houver fotos de duas datas diferentes, a comparação de antes e depois aparece aqui.') : null,
-    formEnvio,
+    !souT && exAluno() ? null : formEnvio,
     galeria.length ? h('h2', { class: 'secao' }, 'Todas as fotos') : null,
     galeria.length ? galeria : vazio(souT ? 'Este aluno ainda não enviou fotos.' : 'Envie suas primeiras fotos para acompanhar a evolução.'));
 }
@@ -1575,6 +1775,7 @@ async function abaFotos(el, aluno, souT) {
 // ---------------------------------------------------------------------
 async function abaPerfil(el, aluno) {
   const a = await dados.obterAnamnese(aluno.id);
+  if (aluno.id === eu.id && eu.papel === 'aluno') plano = await dados.meuPlano().catch(() => plano);
   const nome = h('input', { value: aluno.nome || '', autocomplete: 'name', required: true });
   const social = h('input', { value: aluno.nome_social || '' });
   const pron = h('input', { value: aluno.pronomes || '', list: 'lista-pronomes', placeholder: 'ex.: ela/dela' });
@@ -1590,7 +1791,16 @@ async function abaPerfil(el, aluno) {
   const situacao = !a ? 'Ainda não preenchida. Toque para responder.'
     : a.pedir_refazer ? 'Sua treinadora pediu uma revisão. Toque para completar.'
       : `Respondida em ${dataBR(a.updated_at, true)}. Toque para ver ou atualizar.`;
-  limpar(el, cab,
+  const s1 = campoSenha('Nova senha', 'new-password'), s2 = campoSenha('Repita a nova senha', 'new-password');
+  const mudarSenha = h('button', { class: 'btn secundario', type: 'submit' }, 'Mudar senha');
+  const senha = h('details', { class: 'cartao' }, h('summary', null, 'Mudar a senha'),
+    h('form', { class: 'form', novalidate: true, onsubmit: (e) => {
+      e.preventDefault();
+      if (s1.input.value.length < 6) return aviso('A senha precisa ter pelo menos 6 caracteres.', 'erro');
+      if (s1.input.value !== s2.input.value) return aviso('As senhas não são iguais.', 'erro');
+      acao(mudarSenha, async () => { await dados.novaSenha(s1.input.value); s1.input.value = s2.input.value = ''; senha.open = false; aviso('Senha alterada!'); });
+    } }, h('p', { class: 'muted' }, 'Quem entra com o Google também pode criar uma senha aqui.'), s1.el, s2.el, mudarSenha));
+  limpar(el, cab, cartaoMeuPlano(),
     h('form', { class: 'cartao form', onsubmit: (e) => {
       e.preventDefault();
       if (!nome.value.trim()) return aviso('Preencha o seu nome.', 'erro');
@@ -1609,7 +1819,9 @@ async function abaPerfil(el, aluno) {
         campo('Pronomes', pron), campo('WhatsApp', tel, 'Para a sua treinadora falar com você.')), listaPron,
       salvar),
     h('a', { class: 'cartao alerta-cartao', href: '#/anamnese' }, icone('clipboard'),
-      h('span', null, h('strong', null, 'Anamnese'), h('small', null, situacao))));
+      h('span', null, h('strong', null, 'Anamnese'), h('small', null, situacao))),
+    eu.papel === 'aluno' ? cartaoNotificacoes() : null, senha,
+    h('a', { class: 'link', href: '../privacidade.html', target: '_blank', rel: 'noopener' }, 'Privacidade e seus dados'));
 }
 
 // ---------------------------------------------------------------------
@@ -1645,7 +1857,8 @@ async function abaAnamnese(el, aluno, souT, editando = false) {
   const campos = PERGUNTAS.map((p) => {
     const e = p.t === 'select'
       ? h('select', { required: !!p.obrig }, h('option', { value: '' }, 'Selecione…'), p.ops.map((o) => h('option', { value: o, selected: resp[p.k] === o }, o)))
-      : h('textarea', { rows: 2, required: !!p.obrig }, resp[p.k] || '');
+      : p.t === 'num' ? h('input', { type: 'text', inputmode: 'decimal', value: resp[p.k] || '' })
+        : h('textarea', { rows: 2, required: !!p.obrig }, resp[p.k] || '');
     entradas[p.k] = e;
     return campo(p.r + (p.obrig ? ' *' : ''), e, p.dica);
   });
@@ -1656,8 +1869,16 @@ async function abaAnamnese(el, aluno, souT, editando = false) {
     e.preventDefault();
     const respostas = {};
     for (const k in entradas) respostas[k] = entradas[k].value.trim();
+    const peso = numero(respostas.peso), altura = respostas.altura ? numero(respostas.altura) : null;
+    if (respostas.peso && !(peso >= 20 && peso <= 400)) return aviso('Confira o peso: use quilos, como 72,5.', 'erro');
+    if (respostas.altura) {
+      const cm = altura && altura < 3 ? Math.round(altura * 100) : altura; // 1,68 vira 168
+      if (!(cm >= 80 && cm <= 250)) return aviso('Confira a altura: use centímetros, como 168.', 'erro');
+      respostas.altura = String(cm);
+    }
     acao(salvar, async () => {
       await dados.salvarAnamnese(aluno.id, respostas, consent.checked);
+      if (peso && respostas.peso !== (resp.peso || '')) await dados.salvarMedida({ aluno_id: aluno.id, dia: hojeISO(), peso }).catch(() => {});
       aviso(a ? 'Anamnese atualizada! Obrigada 💜' : 'Anamnese enviada! Obrigada 💜');
       location.hash = '#/treinos';
     });
@@ -1732,110 +1953,6 @@ function ajustarAltura(t) {
 const LIMITE_VIDEO = 50 * 1024 * 1024; // limite por arquivo do plano gratuito
 const ESPACO_TOTAL = 1024 * 1024 * 1024; // 1 GB no plano gratuito (vídeos + fotos)
 const mb = (b) => `${(b / 1048576).toFixed(b < 10485760 ? 1 : 0).replace('.', ',')} MB`;
-
-async function telaVideos() {
-  const main = pagina({ titulo: 'Biblioteca de vídeos', nav: 'treinadora' });
-  girando(main);
-  let videos = await dados.listarVideos();
-
-  // ----- formulário -----
-  let modo = 'arquivo';
-  const nome = h('input', { placeholder: 'ex.: Puxada alta na barra', required: true, autocomplete: 'off' });
-  const arquivo = h('input', { type: 'file', accept: 'video/*', class: 'oculto', id: 'arquivo-video' });
-  const preview = h('div', { class: 'video-preview' });
-  const infoArq = h('small', { class: 'muted' });
-  const link = h('input', { type: 'url', inputmode: 'url', placeholder: 'https://youtube.com/shorts/…' });
-  const escolher = h('label', { class: 'btn secundario largo', for: 'arquivo-video' }, icone('upload', 18), ' Escolher vídeo do celular');
-  const painelArquivo = h('div', { class: 'painel-modo' }, arquivo, escolher, preview, infoArq);
-  const painelLink = h('div', { class: 'painel-modo' }, campo('Link do YouTube', link, 'No YouTube, publique como "Não listado" e cole o link aqui.'));
-  const botoesModo = h('div', { class: 'chips modo-video', role: 'tablist' });
-  const corpoModo = h('div');
-  const pintarModo = () => {
-    limpar(botoesModo, [['arquivo', 'Do celular'], ['link', 'Link do YouTube']].map(([m, rot]) =>
-      h('button', { type: 'button', role: 'tab', class: 'chip' + (modo === m ? ' ativo' : ''), 'aria-selected': modo === m, onclick: () => { modo = m; pintarModo(); } }, rot)));
-    limpar(corpoModo, modo === 'arquivo' ? painelArquivo : painelLink);
-  };
-  pintarModo();
-  let urlPrevia = null;
-  arquivo.addEventListener('change', () => {
-    const f = arquivo.files[0];
-    if (urlPrevia) URL.revokeObjectURL(urlPrevia);
-    if (!f) { limpar(preview); infoArq.textContent = ''; return; }
-    urlPrevia = URL.createObjectURL(f);
-    const v = h('video', { src: urlPrevia, controls: true, playsinline: true, muted: true, preload: 'metadata', class: 'video-arquivo' });
-    v.setAttribute('playsinline', '');
-    limpar(preview, h('div', { class: 'video' }, v));
-    infoArq.textContent = `${f.name || 'vídeo'} · ${mb(f.size)}` + (f.size > LIMITE_VIDEO ? ' · grande demais (máx. 50 MB)' : '');
-    infoArq.className = f.size > LIMITE_VIDEO ? 'alerta-texto' : 'muted';
-    escolher.lastChild.textContent = ' Trocar vídeo';
-    if (!nome.value.trim() && f.name) nome.value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
-  });
-  const salvar = h('button', { class: 'btn largo', type: 'submit' }, icone('plus', 18), ' Salvar na biblioteca');
-  const form = h('form', { class: 'cartao form', onsubmit: (e) => {
-    e.preventDefault();
-    const n = nome.value.trim();
-    if (!n) return aviso('Dê um nome ao exercício.', 'erro');
-    if (modo === 'arquivo') {
-      const f = arquivo.files[0];
-      if (!f) return aviso('Escolha um vídeo do celular.', 'erro');
-      if (f.size > LIMITE_VIDEO) return aviso('O vídeo passa de 50 MB. Grave mais curto ou em qualidade menor (720p).', 'erro');
-      acao(salvar, async () => {
-        salvar.lastChild.textContent = ' Enviando…';
-        try { await dados.enviarVideo(n, f); } finally { salvar.lastChild.textContent = ' Salvar na biblioteca'; }
-        aviso('Vídeo salvo!');
-        telaVideos();
-      });
-    } else {
-      if (!idYoutube(link.value)) return aviso('Cole um link válido do YouTube.', 'erro');
-      acao(salvar, async () => { await dados.salvarVideo({ nome: n, url: link.value.trim() }); aviso('Vídeo salvo!'); telaVideos(); });
-    }
-  } },
-  h('h2', null, 'Adicionar vídeo'),
-  campo('Nome do exercício', nome, 'Use o mesmo nome que você vai digitar no treino.'),
-  botoesModo, corpoModo, salvar);
-
-  // ----- espaço usado -----
-  const usado = videos.reduce((t, v) => t + (Number(v.tamanho) || 0), 0);
-  const pct = Math.min(100, Math.round((usado / ESPACO_TOTAL) * 100));
-  const espaco = h('div', { class: 'espaco-uso' },
-    h('div', { class: 'espaco-texto' }, h('span', null, 'Espaço usado pelos vídeos'), h('b', null, `${mb(usado)} de 1 GB`)),
-    h('div', { class: 'barra', role: 'progressbar', 'aria-valuenow': pct, 'aria-valuemin': 0, 'aria-valuemax': 100 }, h('span', { style: `width:${Math.max(pct, usado ? 1 : 0)}%` })),
-    pct >= 70 ? h('small', { class: 'alerta-texto' }, 'Está enchendo. Para os próximos, prefira links do YouTube.') : null);
-
-  // ----- lista -----
-  const busca = h('input', { type: 'search', placeholder: 'Buscar exercício', 'aria-label': 'Buscar vídeo' });
-  const lista = h('div', { class: 'lista-videos' });
-  const desenhar = () => {
-    const q = busca.value.trim().toLowerCase();
-    const vis = videos.filter((v) => !q || v.nome.toLowerCase().includes(q));
-    limpar(lista, vis.length ? vis.map((v) => {
-      const midia = h('div', { class: 'item-video' });
-      limpar(midia, miniaturaVideo(v.url, () => limpar(midia, videoPlayer(v.url, { autoplay: true }))));
-      return h('div', { class: 'cartao video-cartao' },
-        midia,
-        h('div', { class: 'video-info' },
-          h('strong', null, v.nome),
-          h('small', { class: 'muted' }, idYoutube(v.url) ? 'YouTube' : `Do celular · ${mb(Number(v.tamanho) || 0)}`)),
-        h('div', { class: 'video-acoes' },
-          h('button', { class: 'btn-icone', type: 'button', 'aria-label': `Renomear ${v.nome}`, onclick: async () => {
-            const novo = window.prompt('Novo nome do exercício:', v.nome);
-            if (!novo || novo.trim() === v.nome) return;
-            try { await dados.salvarVideo({ id: v.id, nome: novo, url: v.url }); aviso('Nome atualizado!'); videos = await dados.listarVideos(); desenhar(); }
-            catch (e) { aviso(traduzirErro(e), 'erro'); }
-          } }, icone('edit', 18)),
-          h('button', { class: 'btn-icone perigo', type: 'button', 'aria-label': `Excluir ${v.nome}`, onclick: async () => {
-            if (!(await confirmar(`Excluir o vídeo "${v.nome}"? Os treinos que já usam este vídeo vão ficar sem ele.`, 'Excluir'))) return;
-            try { await dados.excluirVideo(v); aviso('Vídeo excluído.'); videos = videos.filter((x) => x.id !== v.id); desenhar(); }
-            catch (e) { aviso(traduzirErro(e), 'erro'); }
-          } }, icone('trash', 18))));
-    }) : vazio(videos.length ? 'Nenhum vídeo com esse nome.' : 'Sua biblioteca ainda está vazia. Adicione o primeiro vídeo acima.'));
-  };
-  busca.addEventListener('input', desenhar);
-  limpar(main, form, espaco,
-    h('div', { class: 'cabecalho-lista' }, h('h2', null, `Seus vídeos (${videos.length})`)),
-    videos.length > 4 ? busca : null, lista);
-  desenhar();
-}
 
 // ---------------------------------------------------------------------
 // TREINADORA: base de exercícios (com vídeo, características e marcações)
@@ -2047,7 +2164,7 @@ function campoCarga(it, treino, historico) {
     const kgIn = h('input', { type: 'text', inputmode: 'decimal', class: 'carga-input', value: kgTxt(atual[i] && atual[i].carga),
       placeholder: ant[i] && ant[i].carga != null ? kgTxt(ant[i].carga) : '–', 'aria-label': `${l.rot}: carga em kg` });
     const repIn = h('input', { type: 'text', inputmode: 'numeric', class: 'reps-input', value: (atual[i] && atual[i].reps) || '',
-      placeholder: l.alvo || 'reps', 'aria-label': `${l.rot}: repetições feitas` });
+      placeholder: l.alvo.length > 5 ? 'reps' : l.alvo || 'reps', 'aria-label': `${l.rot}: repetições feitas` });
     const linha = h('div', { class: 'serie-reg' + (l.aquec ? ' aquec' : '') },
       h('span', { class: 'serie-rot' }, l.rot),
       h('span', { class: 'serie-campos' }, kgIn, h('span', { class: 'carga-un' }, 'kg'), h('span', { class: 'serie-x' }, '×'), repIn, h('span', { class: 'carga-un' }, 'rep')),
@@ -2073,6 +2190,7 @@ function campoCarga(it, treino, historico) {
         if (i >= 0) historico.splice(i, 1);
         if (salvo) historico.push(salvo);
         if (!salvo) { status.textContent = ''; return; }
+        if (salvo.pendente) { status.textContent = '✓ guardado no celular'; status.className = 'carga-status ok'; return; }
         status.textContent = '✓ salvo'; status.className = 'carga-status ok';
         if (ultima && ultima.carga != null && Number(salvo.carga) - Number(ultima.carga) > 0) status.textContent = `✓ salvo · maior carga +${kg(Number(salvo.carga) - Number(ultima.carga))} 🔥`;
       } catch (e) { status.textContent = 'não salvou'; status.className = 'carga-status erro'; aviso(traduzirErro(e), 'erro'); }
@@ -2101,8 +2219,7 @@ const diasEntre = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a +
 const somarDias = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return hojeISO(d); };
 const pctTxt = (p) => `${p > 0 ? '+' : ''}${String(Math.round(p * 10) / 10).replace('.', ',')}%`;
 
-async function montarEvolucao(aluno, ini, fim) {
-  const [checkins, cargas, fotos] = await Promise.all([dados.listarCheckins(aluno.id), dados.listarCargas(aluno.id).catch(() => []), dados.listarFotos(aluno.id)]);
+function resumirCargas(checkins, cargas, ini, fim) {
   const noPeriodo = (d) => d >= ini && d <= fim;
   const ck = checkins.filter((c) => noPeriodo(c.dia));
   const semanas = Math.max(1, (diasEntre(ini, fim) + 1) / 7);
@@ -2118,6 +2235,14 @@ async function montarEvolucao(aluno, ini, fim) {
     const dif = p1.carga - p0.carga;
     return { ...e, primeira: p0, ultima: p1, dif, pct: p0.carga > 0 ? (dif / p0.carga) * 100 : 0, max: Math.max(...e.pontos.map((x) => x.carga)) };
   }).sort((a, b) => b.pct - a.pct || a.nome.localeCompare(b.nome));
+  return { ini, fim, checkins: ck, treinos: ck.length, porSemana: ck.length / semanas, exercicios,
+    subiram: exercicios.filter((e) => e.dif > 0).length, registros: cargas.filter((c) => noPeriodo(c.dia)).length };
+}
+
+async function montarEvolucao(aluno, ini, fim) {
+  const [checkins, cargas, fotos] = await Promise.all([dados.listarCheckins(aluno.id), dados.listarCargas(aluno.id).catch(() => []), dados.listarFotos(aluno.id)]);
+  const noPeriodo = (d) => d >= ini && d <= fim;
+  const res = resumirCargas(checkins, cargas, ini, fim);
   // fotos: "antes" = data mais recente até o início do período (ou a primeira dentro); "depois" = última dentro do período
   const datas = [...new Set(fotos.map((f) => f.dia))].sort();
   const antesDia = datas.filter((d) => d <= ini).pop() || datas.find((d) => noPeriodo(d)) || null;
@@ -2127,8 +2252,7 @@ async function montarEvolucao(aluno, ini, fim) {
   const caminhos = [...Object.values(fa), ...Object.values(fd)].map((f) => f.caminho);
   const urls = caminhos.length ? await dados.urlsFotos(caminhos).catch(() => ({})) : {};
   return {
-    ini, fim, checkins: ck, treinos: ck.length, porSemana: ck.length / semanas, exercicios,
-    subiram: exercicios.filter((e) => e.dif > 0).length, registros: cargas.filter((c) => noPeriodo(c.dia)).length,
+    ...res,
     antesDia, depoisDia, fotosAntes: fa, fotosDepois: fd, urls
   };
 }
@@ -2180,6 +2304,73 @@ function resumoCards(ev) {
     h('div', { class: 'evo-card' }, h('b', null, melhor ? pctTxt(melhor.pct) : '—'), h('span', null, melhor ? `maior evolução: ${melhor.nome}` : 'maior evolução')));
 }
 
+// ---------- peso e medidas ----------
+const MEDIDAS = [['peso', 'Peso', 'kg'], ['cintura', 'Cintura', 'cm'], ['quadril', 'Quadril', 'cm'], ['peito', 'Peito', 'cm'], ['braco', 'Braço', 'cm'], ['coxa', 'Coxa', 'cm'], ['panturrilha', 'Panturrilha', 'cm']];
+function blocoMedidas(aluno, podeEditar = true) {
+  const caixa = h('div', { class: 'cartao' });
+  let qual = 'peso';
+  const desenhar = async () => {
+    const l = await dados.listarMedidas(aluno.id);
+    const de = (k) => l.filter((m) => m[k] !== null && m[k] !== undefined).map((m) => ({ data: m.dia, valor: Number(m[k]) }));
+    const com = MEDIDAS.filter(([k]) => de(k).length);
+    if (com.length && !com.some(([k]) => k === qual)) qual = com[0][0];
+    const graf = h('div');
+    const chips = h('div', { class: 'chips modelos-msg' });
+    const pintar = () => {
+      const [, rot, un] = MEDIDAS.find(([k]) => k === qual), p = de(qual);
+      limpar(chips, com.length > 1 ? com.map(([k, r2]) => h('button', { type: 'button', class: 'chip' + (k === qual ? ' ativo' : ''), 'aria-pressed': k === qual ? 'true' : 'false', onclick: () => { qual = k; pintar(); } }, r2)) : null);
+      const ult = p[p.length - 1], dif = p.length > 1 ? Math.round((ult.valor - p[0].valor) * 10) / 10 : 0;
+      limpar(graf, p.length ? h('p', null, h('strong', null, `${rot}: ${kgTxt(ult.valor)} ${un}`),
+        h('span', { class: 'muted' }, p.length > 1 ? ` · ${dif > 0 ? '+' : dif < 0 ? '−' : ''}${dif ? `${kgTxt(Math.abs(dif))} ${un}` : 'igual'} desde ${dataBR(p[0].data)}` : ` em ${dataBR(ult.data)}`)) : null, graficoLinha(p, ` ${un}`));
+    };
+    if (com.length) pintar();
+    const registrar = h('button', { type: 'button', class: 'btn pequeno', onclick: async () => {
+      const dia = h('input', { type: 'date', value: hojeISO(), max: hojeISO() });
+      const inp = Object.fromEntries(MEDIDAS.map(([k]) => [k, h('input', { type: 'text', inputmode: 'decimal' })]));
+      const ler = () => Object.fromEntries(MEDIDAS.filter(([k]) => inp[k].value.trim()).map(([k]) => [k, numero(inp[k].value)]));
+      const ok = await formulario({ titulo: 'Registrar medidas', corpo: [h('p', { class: 'muted' }, 'Preencha só o que você mediu.'), campo('Dia', dia),
+        h('div', { class: 'grade-campos' }, MEDIDAS.map(([k, r2, un]) => campo(`${r2} (${un})`, inp[k])))],
+      validar: () => { const v = Object.values(ler()); return !dia.value || dia.value > hojeISO() ? 'Escolha uma data até hoje.' : !v.length ? 'Preencha pelo menos uma medida.' : v.includes(null) ? 'Use só números, como 72,5.' : null; },
+      salvar: () => dados.salvarMedida({ aluno_id: aluno.id, dia: dia.value, ...ler() }) });
+      if (ok) { aviso('Medidas salvas!'); await desenhar(); }
+    } }, icone('plus', 16), ' Registrar medidas');
+    limpar(caixa, h('h2', null, icone('chart', 18), ' Peso e medidas'), com.length ? [chips, graf] : h('p', { class: 'muted' }, 'Nenhuma medida registrada ainda.'),
+      podeEditar ? h('div', { class: 'linha-botoes' }, registrar) : null,
+      l.length ? h('details', { class: 'anteriores' }, h('summary', null, `Ver registros (${l.length})`), l.slice().reverse().map((m) => h('div', { class: 'ges-pag' },
+        h('span', null, h('strong', null, dataBR(m.dia)), h('small', null, MEDIDAS.filter(([k]) => m[k] != null).map(([k, r2, un]) => `${r2} ${kgTxt(Number(m[k]))} ${un}`).join(' · '))),
+        podeEditar ? h('button', { type: 'button', class: 'btn-icone mini', 'aria-label': `Apagar medidas de ${dataBR(m.dia)}`, onclick: async () => {
+          if (!(await confirmar(`Apagar as medidas de ${dataBR(m.dia)}?`, 'Apagar'))) return;
+          acao(null, async () => { await dados.excluirMedida(m.id); await desenhar(); });
+        } }, icone('trash', 16)) : null))) : null);
+  };
+  desenhar().catch((e) => limpar(caixa, h('h2', null, 'Peso e medidas'), h('p', { class: 'muted' }, traduzirErro(e))));
+  return caixa;
+}
+
+// ---------- evolução na visão do aluno ----------
+async function abaMinhaEvolucao(el, aluno) {
+  const hoje = hojeISO();
+  const [cargas, checkins, feedbacks] = await Promise.all([dados.listarCargas(aluno.id), dados.listarCheckins(aluno.id), dados.listarFeedbacks(aluno.id).catch(() => [])]);
+  const primeiro = [...cargas.map((c) => c.dia), ...checkins.map((c) => c.dia)].sort()[0] || hoje;
+  const ops = [['Últimos 30 dias', somarDias(hoje, -29)], ['Últimos 90 dias', somarDias(hoje, -89)], ['Desde o começo', primeiro]];
+  const sel = h('select', { 'aria-label': 'Período' }, ops.map(([r2], i) => h('option', { value: i, selected: i === 1 }, r2)));
+  const corpo = h('div', { class: 'evo-corpo' });
+  const desenhar = () => {
+    const ev = resumirCargas(checkins, cargas, ops[sel.value][1], hoje);
+    limpar(corpo, resumoCards(ev), h('div', { class: 'cartao' }, h('h2', null, icone('dumbbell', 18), ' Suas cargas'),
+      ev.exercicios.length ? blocoCargas(ev) : h('p', { class: 'muted' }, 'Nenhuma carga anotada neste período. Anote na tela do treino e veja a sua evolução aqui.')));
+  };
+  sel.addEventListener('change', desenhar);
+  const enviados = feedbacks.filter((f) => f.enviado_em && f.texto).sort((a, b) => b.enviado_em.localeCompare(a.enviado_em));
+  limpar(el,
+    enviados.length ? h('div', { class: 'cartao' }, h('h2', null, icone('chat', 18), ' Feedback da Flávia'), enviados.map((f, i) => {
+      const quando = `${dataBR(f.inicio)} a ${dataBR(f.fim)}`;
+      return i ? h('details', { class: 'anteriores' }, h('summary', null, quando), h('p', { class: 'rel-texto' }, f.texto)) : [h('small', { class: 'muted' }, quando), h('p', { class: 'rel-texto' }, f.texto)];
+    })) : null,
+    h('div', { class: 'cartao form' }, campo('Período', sel)), corpo, blocoMedidas(aluno, !exAluno()));
+  desenhar();
+}
+
 async function abaEvolucao(el, aluno) {
   const rotinas = (await dados.listarRotinas(aluno.id).catch(() => [])).filter((r) => !r.excluida_em);
   const hoje = hojeISO();
@@ -2213,7 +2404,13 @@ async function abaEvolucao(el, aluno) {
       fb = await dados.salvarFeedback({ id: fb && fb.id, aluno_id: aluno.id, rotina_id: p.rotina ? p.rotina.id : null, inicio: p.ini, fim: p.fim, texto: texto.value.trim(), enviado_em: fb && fb.enviado_em, ...extra });
       return fb;
     };
-    const btSalvar = h('button', { class: 'btn secundario', type: 'button', onclick: () => acao(btSalvar, async () => { await salvarFb(); aviso('Feedback salvo!'); }) }, 'Salvar');
+    const btApp = h('button', { class: 'btn', type: 'button', onclick: () => acao(btApp, async () => {
+      if (!texto.value.trim()) throw new Error('Escreva o feedback antes de enviar.');
+      await salvarFb({ enviado_em: new Date().toISOString() });
+      const res = await dados.avisar('feedback', { aluno_id: aluno.id }).catch(() => ({}));
+      aviso(res.enviados ? 'Feedback enviado! O aluno recebeu um aviso no celular.' : 'Feedback enviado! O aluno vê na aba Evolução.');
+    }) }, icone('chat', 16), ' Enviar no app');
+    const btSalvar = h('button', { class: 'btn secundario', type: 'button', onclick: () => acao(btSalvar, async () => { await salvarFb(); aviso('Feedback salvo!'); }) }, 'Salvar rascunho');
     const btRel = h('button', { class: 'btn', type: 'button', onclick: () => acao(btRel, async () => {
       await salvarFb(); location.hash = `#/aluno/${aluno.id}/relatorio/${p.ini}/${p.fim}`;
     }) }, icone('clipboard', 16), ' Ver relatório / PDF');
@@ -2225,13 +2422,14 @@ async function abaEvolucao(el, aluno) {
       h('p', { class: 'muted evo-periodo' }, `${dataBR(p.ini)} a ${dataBR(p.fim)}`),
       resumoCards(ev),
       h('div', { class: 'cartao' }, h('h2', null, icone('dumbbell', 18), ' Evolução das cargas'), blocoCargas(ev)),
+      blocoMedidas(aluno),
       h('div', { class: 'cartao' }, h('h2', null, icone('compare', 18), ' Fotos do período'), blocoFotos(ev)),
       h('div', { class: 'cartao form' },
         h('h2', null, icone('edit', 18), ' Feedback do ciclo'),
-        h('p', { class: 'muted pequeno-texto' }, 'Escreva os pontos fortes e as melhorias para o próximo ciclo. Vai no relatório e no e-mail.'),
+        h('p', { class: 'muted pequeno-texto' }, 'Escreva os pontos fortes e as melhorias para o próximo ciclo. O aluno só vê depois que você enviar.'),
         campo('Melhorias e observações', texto),
-        fb && fb.enviado_em ? h('small', { class: 'muted' }, `Último envio por e-mail: ${dataBR(fb.enviado_em.slice(0, 10))}`) : null,
-        h('div', { class: 'linha-botoes evo-botoes' }, btSalvar, btRel, btEmail)));
+        fb && fb.enviado_em ? h('small', { class: 'muted' }, `Último envio: ${dataBR(fb.enviado_em.slice(0, 10))}`) : null,
+        h('div', { class: 'linha-botoes evo-botoes' }, btApp, btSalvar, btRel, btEmail)));
   };
   sel.addEventListener('change', desenhar); dIni.addEventListener('change', desenhar); dFim.addEventListener('change', desenhar);
   limpar(el, h('div', { class: 'cartao form' }, campo('Ciclo / período', sel), livres), corpo);

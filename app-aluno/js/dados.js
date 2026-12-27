@@ -1,7 +1,7 @@
 // Camada de dados: Supabase (de verdade) ou demonstração (dados no próprio aparelho).
 // As telas usam apenas o objeto `dados` exportado aqui.
 
-import { somarMeses, somarDias } from './metricas.js?v=31';
+import { somarMeses, somarDias } from './metricas.js?v=32';
 
 const CFG = window.APP_CONFIG || {};
 export const MODO_DEMO = !(CFG.supabaseUrl && CFG.supabaseAnonKey);
@@ -63,9 +63,12 @@ export function traduzirErro(e) {
   if (/rate limit|too many/i.test(msg)) return 'Muitas tentativas. Espere alguns minutos e tente de novo.';
   if (/Password should be at least/i.test(msg)) return 'A senha precisa ter pelo menos 6 caracteres.';
   if (/same password|should be different/i.test(msg)) return 'A nova senha precisa ser diferente da anterior.';
-  if (/Failed to fetch|NetworkError|Load failed/i.test(msg)) return 'Sem conexão com a internet. Verifique e tente de novo.';
+  if (/Failed to fetch|NetworkError|Load failed|sem rede/i.test(msg)) return 'Sem conexão com a internet. Verifique e tente de novo.';
   if (/row-level security|permission denied/i.test(msg)) return 'Você não tem permissão para fazer isso.';
   if (/duplicate key.*checkins/i.test(msg)) return 'Você já fez check-in neste dia.';
+  if (/duplicate key.*medidas/i.test(msg)) return 'Já existe um registro neste dia.';
+  if (/check constraint.*medidas|medidas.*check/i.test(msg)) return 'Confira os números: algum valor parece fora do normal.';
+  if (/mime type.*not supported|invalid_mime_type/i.test(msg)) return 'O arquivo precisa ser um PDF.';
   if (/duplicate key.*videos/i.test(msg)) return 'Já existe um vídeo com esse nome na biblioteca.';
   if (/duplicate key.*exercicios/i.test(msg)) return 'Já existe um exercício com esse nome na sua base.';
   if (/exceeded the maximum allowed size|Payload too large|413/i.test(msg)) return 'O vídeo é grande demais (máximo de 50 MB). Grave mais curto ou em qualidade menor.';
@@ -83,7 +86,7 @@ export function traduzirErro(e) {
 function camposFicha(f) {
   const ok = {};
   ['nome', 'modalidade', 'telefone', 'email', 'nascimento', 'objetivo', 'canal', 'indicado_por', 'vezes_semana', 'minutos', 'plano', 'valor',
-    'proximo_vencimento', 'ultimo_reajuste', 'inicio', 'saida', 'motivo_saida', 'reconquista', 'ultimo_contato', 'historico', 'observacoes']
+    'proximo_vencimento', 'ultimo_reajuste', 'inicio', 'saida', 'motivo_saida', 'reconquista', 'ultimo_contato', 'historico', 'observacoes', 'situacao']
     .forEach((k) => { if (f[k] !== undefined) ok[k] = f[k] === '' ? null : f[k]; });
   return ok;
 }
@@ -216,6 +219,33 @@ function criarDemo() {
     async googleAtivo() { return false; },
     async temAcesso() { return true; },
     async novaSenha() {},
+    pendentes() { return 0; },
+    async enviarPendentes() {},
+    async avisar() { return { enviados: 0 }; },
+    async meuPlano() {
+      const d = ler(); const a = d.fichas.find((x) => x.perfil_id === d.sessao);
+      return a ? { situacao: a.situacao || 'aluno', modalidade: a.modalidade, plano: a.plano, vencimento: a.proximo_vencimento, saida: a.saida } : null;
+    },
+    async rotinasAtuais() { const d = ler(); exigirTreinadora(d); return (d.rotinas || []).filter((x) => !x.arquivada && !x.excluida_em).map(({ aluno_id, nome, fim }) => ({ aluno_id, nome, fim })); },
+    async listarConvites() { return []; },
+    async abrirConvite(t) { return t; },
+    async listarMedidas(alunoId) { const d = ler(); return podeVer(d, alunoId) ? (d.medidas || []).filter((m) => m.aluno_id === alunoId).sort((a, b) => a.dia.localeCompare(b.dia)) : []; },
+    async salvarMedida(m) {
+      const d = ler(); if (!podeVer(d, m.aluno_id)) throw new Error('Você não tem permissão para fazer isso.');
+      d.medidas = d.medidas || []; const x = d.medidas.find((y) => y.aluno_id === m.aluno_id && y.dia === m.dia);
+      if (x) Object.assign(x, m); else d.medidas.push({ id: novoId(), ...m }); gravar(d);
+    },
+    async excluirMedida(id) { const d = ler(); d.medidas = (d.medidas || []).filter((m) => m.id !== id); gravar(d); },
+    async listarPlanosAlimentares(alunoId) { const d = ler(); return podeVer(d, alunoId) ? (d.planosAlim || []).filter((x) => x.aluno_id === alunoId).sort((a, b) => b.created_at.localeCompare(a.created_at)) : []; },
+    async enviarPlanoAlimentar(alunoId, nome, arquivo) {
+      const d = ler(); exigirTreinadora(d); const caminho = `${alunoId}/${novoId()}.pdf`; d.arquivos[caminho] = await blobParaDataUrl(arquivo);
+      (d.planosAlim = d.planosAlim || []).push({ id: novoId(), aluno_id: alunoId, nome, caminho, tamanho: arquivo.size, created_at: agora() }); gravar(d);
+    },
+    async excluirPlanoAlimentar(x) { const d = ler(); exigirTreinadora(d); d.planosAlim = (d.planosAlim || []).filter((y) => y.id !== x.id); delete d.arquivos[x.caminho]; gravar(d); },
+    async urlPlanoAlimentar(x) { return ler().arquivos[x.caminho]; },
+    async listarModelos() { const d = ler(); exigirTreinadora(d); return (d.modelos || []).slice().sort((a, b) => a.nome.localeCompare(b.nome)); },
+    async salvarModelo(m) { const d = ler(); exigirTreinadora(d); (d.modelos = d.modelos || []).push({ id: novoId(), ...m, created_at: agora() }); gravar(d); },
+    async excluirModelo(id) { const d = ler(); exigirTreinadora(d); d.modelos = (d.modelos || []).filter((m) => m.id !== id); gravar(d); },
 
     async meuPerfil() { const d = ler(); return d.sessao ? { ...eu(d) } : null; },
     async salvarInscricaoPush() { throw new Error('Notificações não funcionam no modo demonstração.'); },
@@ -287,6 +317,7 @@ function criarDemo() {
       return r;
     },
 
+    async situacaoAnamnese(alunoId) { const a = await this.obterAnamnese(alunoId); return a && { pedir_refazer: a.pedir_refazer }; },
     async obterAnamnese(alunoId) { const d = ler(); return podeVer(d, alunoId) ? d.anamneses.find((a) => a.aluno_id === alunoId) || null : null; },
     async salvarAnamnese(alunoId, respostas, consentimento) {
       const d = ler();
@@ -418,8 +449,8 @@ function criarDemo() {
       gravar(d); return { ...c };
     },
     async listarFeedbacks(alunoId) {
-      const d = ler(); exigirTreinadora(d);
-      return (d.feedbacks || []).filter((f) => f.aluno_id === alunoId).sort((a, b) => b.created_at.localeCompare(a.created_at));
+      const d = ler(); const t = eu(d) && eu(d).papel === 'treinadora';
+      return (d.feedbacks || []).filter((f) => f.aluno_id === alunoId && (t || (podeVer(d, alunoId) && f.enviado_em))).sort((a, b) => b.created_at.localeCompare(a.created_at));
     },
     async salvarFeedback(f) {
       const d = ler(); exigirTreinadora(d); d.feedbacks = d.feedbacks || [];
@@ -560,6 +591,60 @@ function criarSupabase() {
       if (p.length < 1000) return l;
     }
   };
+  // ---------- uso sem internet (academia com sinal ruim) ----------
+  // Guarda no aparelho uma cópia do que é do próprio aluno e uma fila do que ele registrou sem sinal.
+  const COPIA = 'kaisen-copia-', FILA = 'kaisen-fila', UID = 'kaisen-uid';
+  let uid = null, enviando = false;
+  const lerLS = (k, padrao = null) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : padrao; } catch { return padrao; } };
+  const gravarLS = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
+  const chavesLS = () => { try { return Object.keys(localStorage); } catch { return []; } };
+  const semRede = (e) => !navigator.onLine || /Failed to fetch|NetworkError|Load failed|sem rede/i.test((e && e.message) || '') || (e && e.name === 'AuthRetryableFetchError');
+  // Sinal ruim: com uma cópia no aparelho, espera no máximo 4 s; depois disso, usa a cópia direto por 20 s.
+  let ruimAte = 0;
+  const redeRuim = () => !navigator.onLine || Date.now() < ruimAte;
+  window.addEventListener('online', () => { ruimAte = 0; });
+  const comPrazo = (pedido) => { let t; return Promise.race([pedido, new Promise((_, erro) => { t = setTimeout(() => erro(new Error('sem rede')), 4000); })]).finally(() => clearTimeout(t)); };
+  const comCopia = async (chave, fn, reduzir = (x) => x) => {
+    const k = `${COPIA}${uid}-${chave}`, copia = lerLS(k);
+    if (copia && redeRuim()) return copia.v;
+    try {
+      const pedido = fn();
+      const v = await (copia ? comPrazo(pedido) : pedido);
+      gravarLS(k, { v: reduzir(v) });
+      return v;
+    } catch (e) {
+      if (copia && semRede(e)) { ruimAte = Date.now() + 20000; return copia.v; }
+      throw e;
+    }
+  };
+  const mudarCopia = (chave, fn) => { const k = `${COPIA}${uid}-${chave}`, c = lerLS(k); if (c && Array.isArray(c.v)) gravarLS(k, { v: fn(c.v) }); };
+  const fila = () => lerLS(FILA, []);
+  const mudouFila = () => window.dispatchEvent(new Event('kaisen-fila'));
+  const guardarFila = (l) => { const ok = gravarLS(FILA, l); mudouFila(); return ok; };
+  const tirarDaFila = (tipo, chave) => { const l = fila(), n = l.filter((x) => !(x.uid === uid && x.tipo === tipo && x.chave === chave)); if (n.length !== l.length) guardarFila(n); };
+  const enfileirar = (tipo, chave, d) => {
+    if (!guardarFila([...fila().filter((x) => !(x.uid === uid && x.tipo === tipo && x.chave === chave)), { uid, tipo, chave, d }])) throw new Error('Sem internet e sem espaço no celular para guardar. Tente de novo com sinal.');
+  };
+  const daFila = (tipo) => fila().filter((x) => x.uid === uid && x.tipo === tipo);
+  const gravarCarga = async (d) => {
+    if (d.apagar) { await r(sb.from('cargas').delete().eq('aluno_id', d.aluno_id).eq('dia', d.dia).eq('chave', d.chave)); return null; }
+    return r(sb.from('cargas').upsert(d, { onConflict: 'aluno_id,dia,chave' }).select().single());
+  };
+  const gravarCheckin = async (d) => {
+    const novo = await r(sb.from('checkins').insert(d).select().single());
+    avisar(null, { checkin_id: novo.id }).catch(() => {}); // se o aviso falhar, o check-in continua salvo
+    return novo;
+  };
+  const ordemCarga = (a, b) => a.dia.localeCompare(b.dia);
+  const avisar = async (acao, corpo = {}) => {
+    const { data } = await sb.auth.getSession();
+    const resp = await fetch(String(CFG.supabaseUrl).replace(/\/$/, '') + '/functions/v1/notificar', {
+      method: 'POST', keepalive: true,
+      headers: { 'Content-Type': 'application/json', apikey: CFG.supabaseAnonKey, Authorization: `Bearer ${data.session.access_token}` },
+      body: JSON.stringify(acao ? { acao, ...corpo } : corpo)
+    });
+    return resp.ok ? resp.json() : { enviados: 0 };
+  };
   const SELECT_TREINO = '*, itens:treino_itens(*), rotina:rotinas(id, nome, inicio, fim, arquivada, excluida_em)';
 
   return {
@@ -579,7 +664,42 @@ function criarSupabase() {
       sb.auth.onAuthStateChange((evento) => ouvintes.forEach((cb) => cb(evento)));
     },
     aoMudar(cb) { ouvintes.add(cb); },
-    async usuario() { const { data } = await sb.auth.getSession(); return data.session ? data.session.user : null; },
+    async usuario() {
+      if (navigator.onLine) {
+        const { data, error } = await sb.auth.getSession();
+        if (data.session) { uid = data.session.user.id; gravarLS(UID, uid); return data.session.user; }
+        if (!error || !semRede(error)) return null;
+      }
+      // sem internet: continua com quem já estava conectado neste aparelho
+      const guardado = lerLS(UID);
+      if (!guardado || !chavesLS().some((k) => /^sb-.*-auth-token$/.test(k))) return null;
+      uid = guardado;
+      return { id: uid };
+    },
+    avisar,
+    pendentes() { return fila().filter((x) => x.uid === uid).length; },
+    async enviarPendentes() {
+      if (enviando || !uid || !navigator.onLine) return;
+      enviando = true;
+      try {
+        for (const x of fila().filter((y) => y.uid === uid)) {
+          const enviar = (d) => (x.tipo === 'carga' ? gravarCarga(d) : gravarCheckin(d));
+          try {
+            await enviar(x.d);
+          } catch (e) {
+            if (semRede(e)) return;
+            if (e.code === '23503' && x.d.treino_id) { try { await enviar({ ...x.d, treino_id: null }); } catch (e2) { if (semRede(e2)) return; console.error(e2); } }
+            else if (e.code !== '23505') { // repetido = já estava salvo
+              console.error('não enviado', e);
+              const n = (x.tentativas || 0) + 1;
+              if (n < 5) { guardarFila(fila().map((y) => (y.uid === x.uid && y.tipo === x.tipo && y.chave === x.chave ? { ...y, tentativas: n } : y))); continue; }
+            }
+          }
+          // só tira da fila se não mudou enquanto era enviado
+          guardarFila(fila().filter((y) => !(y.uid === x.uid && y.tipo === x.tipo && y.chave === x.chave && JSON.stringify(y.d) === JSON.stringify(x.d))));
+        }
+      } finally { enviando = false; }
+    },
     async entrar(email, senha) { await r(sb.auth.signInWithPassword({ email: email.trim(), password: senha })); },
     // O botão só aparece quando o Google está ligado no servidor
     async googleAtivo() {
@@ -592,16 +712,49 @@ function criarSupabase() {
     async entrarComGoogle() {
       await r(sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: 'select_account' } } }));
     },
-    async temAcesso() { return r(sb.rpc('tem_acesso')); },
+    async temAcesso() { return comCopia('acesso', () => r(sb.rpc('tem_acesso'))); },
+    async meuPlano() { return comCopia('plano', async () => (await r(sb.rpc('meu_plano')))[0] || null); },
+    async rotinasAtuais() { return todas(() => sb.from('rotinas').select('aluno_id, nome, fim').eq('arquivada', false).is('excluida_em', null).order('id')); },
+    async listarConvites() { return r(sb.from('convites').select('ficha_id, expira_em, aberto_em, created_at')); },
+    // troca o convite de 7 dias pelo código que o login aceita
+    async abrirConvite(token) {
+      if (!token.startsWith('k_')) return token;
+      const resp = await fetch(String(CFG.supabaseUrl).replace(/\/$/, '') + '/functions/v1/criar-acesso', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', apikey: CFG.supabaseAnonKey, Authorization: `Bearer ${CFG.supabaseAnonKey}` }, body: JSON.stringify({ abrir: token }) });
+      const j = await resp.json().catch(() => ({}));
+      if (!resp.ok || !j.token) throw new Error(j.erro || 'Não foi possível abrir o convite. Tente de novo.');
+      return j.token;
+    },
+    async listarMedidas(alunoId) { const f = () => todas(() => sb.from('medidas').select('*').eq('aluno_id', alunoId).order('dia')); return alunoId === uid ? comCopia('medidas', f) : f(); },
+    async salvarMedida(m) { await r(sb.from('medidas').upsert(m, { onConflict: 'aluno_id,dia' })); },
+    async excluirMedida(id) { await r(sb.from('medidas').delete().eq('id', id)); },
+    async listarPlanosAlimentares(alunoId) { const f = () => r(sb.from('planos_alimentares').select('*').eq('aluno_id', alunoId).order('created_at', { ascending: false })); return alunoId === uid ? comCopia('alimentar', f) : f(); },
+    async enviarPlanoAlimentar(alunoId, nome, arquivo) {
+      const caminho = `${alunoId}/${novoId()}.pdf`;
+      await r(sb.storage.from('planos').upload(caminho, arquivo, { contentType: 'application/pdf' }));
+      try { await r(sb.from('planos_alimentares').insert({ aluno_id: alunoId, nome, caminho, tamanho: arquivo.size })); }
+      catch (e) { await sb.storage.from('planos').remove([caminho]); throw e; }
+    },
+    async excluirPlanoAlimentar(x) { await r(sb.storage.from('planos').remove([x.caminho])); await r(sb.from('planos_alimentares').delete().eq('id', x.id)); },
+    async urlPlanoAlimentar(x) { return (await r(sb.storage.from('planos').createSignedUrl(x.caminho, 3600))).signedUrl; },
+    async listarModelos() { return r(sb.from('modelos_rotina').select('*').order('nome')); },
+    async salvarModelo(m) { await r(sb.from('modelos_rotina').insert(m)); },
+    async excluirModelo(id) { await r(sb.from('modelos_rotina').delete().eq('id', id)); },
     async ligarConta(fichaId, perfilId) { await r(sb.rpc('ligar_conta', { p_ficha: fichaId, p_perfil: perfilId })); },
     async recusarConta(perfilId) { await r(sb.rpc('recusar_conta', { p_perfil: perfilId })); },
-    async sair() { await sb.auth.signOut(); },
+    async sair() {
+      await this.enviarPendentes().catch(() => {});
+      await sb.auth.signOut();
+      // as cópias saem do aparelho; o que ainda não foi enviado fica guardado para esta mesma conta
+      chavesLS().filter((k) => k.startsWith(COPIA) || k === UID || k.startsWith('kaisen-feitos-') || /^sb-.*-auth-token$/.test(k)).forEach((k) => { try { localStorage.removeItem(k); } catch { /* ok */ } });
+      uid = null;
+    },
     async recuperar(email) { await r(sb.auth.resetPasswordForEmail(email.trim(), { redirectTo: location.origin + location.pathname })); },
     async novaSenha(senha) { await r(sb.auth.updateUser({ password: senha })); },
 
     async meuPerfil() {
       const u = await this.usuario();
-      return u ? r(sb.from('profiles').select('*').eq('id', u.id).maybeSingle()) : null;
+      return u ? comCopia('perfil', () => r(sb.from('profiles').select('*').eq('id', u.id).maybeSingle())) : null;
     },
     async perfil(id) { return r(sb.from('profiles').select('*').eq('id', id).maybeSingle()); },
     async atualizarPerfil(id, campos) {
@@ -643,7 +796,7 @@ function criarSupabase() {
     async criarAcesso(alunoId, trocarPor) {
       const resp = await fetch(String(CFG.supabaseUrl).replace(/\/$/, '') + '/functions/v1/criar-acesso', {
         method: 'POST', headers: { 'Content-Type': 'application/json', apikey: CFG.supabaseAnonKey, Authorization: `Bearer ${await this.tokenAcesso()}` },
-        body: JSON.stringify({ aluno_id: alunoId, trocar_por: trocarPor })
+        body: JSON.stringify({ aluno_id: alunoId, trocar_por: trocarPor, convite: true })
       });
       const j = await resp.json().catch(() => ({}));
       if (!resp.ok || !(j.token || trocarPor)) throw new Error(j.erro || 'A criação de acessos ainda não foi ativada no Supabase.');
@@ -652,8 +805,8 @@ function criarSupabase() {
     async entrarComConvite(token) { await r(sb.auth.verifyOtp({ token_hash: token, type: 'recovery' })); },
     async resumoAlunos() {
       const [cks, ans] = await Promise.all([
-        r(sb.from('checkins').select('aluno_id, dia').order('dia', { ascending: false }).limit(2000)),
-        r(sb.from('anamneses').select('aluno_id'))
+        r(sb.rpc('ultimos_checkins')),
+        todas(() => sb.from('anamneses').select('aluno_id').order('aluno_id'))
       ]);
       const res = {};
       (cks || []).forEach((c) => { if (!res[c.aluno_id]) res[c.aluno_id] = { ultimoCheckin: c.dia, temAnamnese: false }; });
@@ -661,6 +814,8 @@ function criarSupabase() {
       return res;
     },
 
+    // só diz se foi respondida: as respostas (saúde) nunca ficam guardadas no aparelho
+    async situacaoAnamnese(alunoId) { return comCopia('anamnese', () => r(sb.from('anamneses').select('pedir_refazer').eq('aluno_id', alunoId).maybeSingle())); },
     async obterAnamnese(alunoId) { return r(sb.from('anamneses').select('*').eq('aluno_id', alunoId).maybeSingle()); },
     async salvarAnamnese(alunoId, respostas, consentimento) {
       await r(sb.from('anamneses').upsert({ aluno_id: alunoId, respostas, consentimento, pedir_refazer: false, updated_at: agora() }));
@@ -670,46 +825,36 @@ function criarSupabase() {
     },
 
     async listarTreinos(alunoId) {
-      const l = await r(sb.from('treinos').select(SELECT_TREINO).eq('aluno_id', alunoId).order('ordem').order('created_at'));
-      return (l || []).map(ordenarItens);
+      const f = async () => (await r(sb.from('treinos').select(SELECT_TREINO).eq('aluno_id', alunoId).order('ordem').order('created_at')) || []).map(ordenarItens);
+      return alunoId === uid ? comCopia('treinos', f, (l) => l.filter(treinoAtual)) : f();
     },
     async obterTreino(id) {
-      const t = await r(sb.from('treinos').select(SELECT_TREINO).eq('id', id).maybeSingle());
-      return t ? ordenarItens(t) : null;
+      const guardado = ((lerLS(`${COPIA}${uid}-treinos`) || {}).v || []).find((t) => t.id === id);
+      if (guardado && redeRuim()) return guardado;
+      try {
+        const pedido = r(sb.from('treinos').select(SELECT_TREINO).eq('id', id).maybeSingle());
+        const t = await (guardado ? comPrazo(pedido) : pedido);
+        return t ? ordenarItens(t) : null;
+      } catch (e) { if (guardado && semRede(e)) { ruimAte = Date.now() + 20000; return guardado; } throw e; }
     },
     async salvarTreino(treino, itens) {
-      let t;
-      if (treino.id) {
-        t = await r(sb.from('treinos').update({ nome: treino.nome, observacoes: treino.observacoes, updated_at: agora() })
-          .eq('id', treino.id).select().single());
-      } else {
-        const { count } = await sb.from('treinos').select('id', { count: 'exact', head: true }).eq('aluno_id', treino.aluno_id);
-        t = await r(sb.from('treinos').insert({ aluno_id: treino.aluno_id, rotina_id: treino.rotina_id || null, nome: treino.nome, observacoes: treino.observacoes, ordem: count || 0 })
-          .select().single());
-      }
-      await r(sb.from('treino_itens').delete().eq('treino_id', t.id));
-      if (itens.length) {
-        await r(sb.from('treino_itens').insert(itens.map((i, n) => ({
-          treino_id: t.id, exercicio: i.exercicio, video_url: i.video_url || null, series: i.series || null,
-          repeticoes: i.repeticoes || null, carga: i.carga || null, descanso: i.descanso || null,
-          observacao: i.observacao || null, ordem: n,
-          blocos: Array.isArray(i.blocos) && i.blocos.length ? i.blocos : null,
-          alternativos: Array.isArray(i.alternativos) && i.alternativos.length ? i.alternativos : null
-        }))));
-      }
-      return t;
+      // tudo numa operação só no banco: se falhar no meio, o treino antigo continua inteiro
+      return r(sb.rpc('salvar_treino', { p_treino: { id: treino.id || null, aluno_id: treino.aluno_id, rotina_id: treino.rotina_id || null, nome: treino.nome, observacoes: treino.observacoes || null },
+        p_itens: itens.map((i) => ({ exercicio: i.exercicio, video_url: i.video_url, series: i.series, repeticoes: i.repeticoes, carga: i.carga, descanso: i.descanso,
+          observacao: i.observacao, blocos: i.blocos || [], alternativos: i.alternativos || [] })) }));
     },
     async arquivarTreino(id, arquivado) { await r(sb.from('treinos').update({ arquivado }).eq('id', id)); },
     async excluirTreino(id) { await r(sb.from('treinos').delete().eq('id', id)); },
     async exerciciosConhecidos() {
-      const l = await r(sb.from('treino_itens').select('exercicio, video_url').limit(3000));
+      const l = await todas(() => sb.from('treino_itens').select('exercicio, video_url').order('id'));
       const m = new Map();
       (l || []).forEach((i) => { const k = i.exercicio.trim().toLowerCase(); if (!m.has(k) || (i.video_url && !m.get(k).video_url)) m.set(k, i); });
       return [...m.values()].sort((a, b) => a.exercicio.localeCompare(b.exercicio));
     },
 
     async listarAerobicos(alunoId) {
-      return r(sb.from('aerobicos').select('*').eq('aluno_id', alunoId).order('ordem').order('created_at'));
+      const f = () => r(sb.from('aerobicos').select('*').eq('aluno_id', alunoId).order('ordem').order('created_at'));
+      return alunoId === uid ? comCopia('aerobicos', f) : f();
     },
     async salvarAerobico(a) {
       const campos = { modalidade: a.modalidade, duracao: a.duracao || null, intensidade: a.intensidade || null, frequencia: a.frequencia || null,
@@ -738,17 +883,31 @@ function criarSupabase() {
     async marcarRotina(id, campos) { await r(sb.from('rotinas').update(campos).eq('id', id)); },
     async apagarRotina(id) { await r(sb.from('rotinas').delete().eq('id', id)); },
     async listarCargas(alunoId) {
-      return r(sb.from('cargas').select('*').eq('aluno_id', alunoId).order('dia'));
+      const f = () => todas(() => sb.from('cargas').select('*').eq('aluno_id', alunoId).order('dia').order('id'));
+      if (alunoId !== uid) return f();
+      const l = await comCopia('cargas', f, (x) => x.slice(-400));
+      const pend = daFila('carga').map((x) => x.d);
+      if (!pend.length) return l;
+      return [...l.filter((c) => !pend.some((p) => p.dia === c.dia && p.chave === c.chave)), ...pend.filter((p) => !p.apagar)].sort(ordemCarga);
     },
     async registrarCarga(r0) {
-      const me = (await sb.auth.getUser()).data.user.id;
+      if (!uid) await this.usuario();
       const chave = r0.exercicio.trim().toLowerCase();
       const res = r0.series ? resumoSeries(r0.series) : (r0.carga === null || r0.carga === '' || Number.isNaN(r0.carga) ? null : { carga: r0.carga, reps: r0.reps || null, series: null });
-      if (!res) {
-        await r(sb.from('cargas').delete().eq('aluno_id', me).eq('dia', r0.dia).eq('chave', chave)); return null;
+      const base = { aluno_id: uid, dia: r0.dia, chave };
+      const d = res ? { ...base, treino_id: r0.treino_id || null, exercicio: r0.exercicio.trim(), ...res } : { ...base, apagar: true };
+      const k = `${r0.dia}|${chave}`;
+      try {
+        if (!navigator.onLine) throw new Error('sem rede');
+        const salvo = await gravarCarga(d);
+        tirarDaFila('carga', k);
+        mudarCopia('cargas', (l) => [...l.filter((c) => !(c.dia === d.dia && c.chave === chave)), ...(salvo ? [salvo] : [])].sort(ordemCarga));
+        return salvo;
+      } catch (e) {
+        if (!semRede(e)) throw e;
+        enfileirar('carga', k, d);
+        return res ? { ...d, pendente: true } : null;
       }
-      return r(sb.from('cargas').upsert({ aluno_id: me, dia: r0.dia, treino_id: r0.treino_id || null, exercicio: r0.exercicio.trim(), chave, ...res },
-        { onConflict: 'aluno_id,dia,chave' }).select().single());
     },
     async listarFeedbacks(alunoId) {
       return r(sb.from('feedbacks').select('*').eq('aluno_id', alunoId).order('created_at', { ascending: false }));
@@ -813,25 +972,32 @@ function criarSupabase() {
     },
 
     async listarCheckins(alunoId) {
-      return r(sb.from('checkins').select('*').eq('aluno_id', alunoId).order('dia', { ascending: false }).limit(800));
+      const f = () => todas(() => sb.from('checkins').select('*').eq('aluno_id', alunoId).order('dia', { ascending: false }).order('id'));
+      if (alunoId !== uid) return f();
+      const l = await comCopia('checkins', f, (x) => x.slice(0, 400));
+      const pend = daFila('checkin').map((x) => ({ ...x.d, id: `fila-${x.chave}`, pendente: true })).filter((p) => !l.some((c) => c.dia === p.dia));
+      return pend.length ? [...pend, ...l].sort((a, b) => b.dia.localeCompare(a.dia)) : l;
     },
     async fazerCheckin({ dia, treino, nota, intensidade, inicio, fim }) {
-      const u = await this.usuario();
-      const novo = await r(sb.from('checkins').insert({
-        aluno_id: u.id, dia, treino_id: treino ? treino.id : null, treino_nome: treino ? treino.nome : null, nota: nota || null,
-        intensidade: intensidade || null, inicio: inicio || null, fim: fim || null
-      }).select('id').single());
-      // avisa a treinadora (notificação no celular); se falhar, o check-in continua salvo
+      if (!uid) await this.usuario();
+      const d = { aluno_id: uid, dia, treino_id: treino ? treino.id : null, treino_nome: treino ? treino.nome : null, nota: nota || null,
+        intensidade: intensidade || null, inicio: inicio || null, fim: fim || null };
       try {
-        const { data } = await sb.auth.getSession();
-        fetch(String(CFG.supabaseUrl).replace(/\/$/, '') + '/functions/v1/notificar', {
-          method: 'POST', keepalive: true,
-          headers: { 'Content-Type': 'application/json', apikey: CFG.supabaseAnonKey, Authorization: `Bearer ${data.session.access_token}` },
-          body: JSON.stringify({ checkin_id: novo.id })
-        }).catch(() => {});
-      } catch (e) { /* sem notificação */ }
+        if (!navigator.onLine) throw new Error('sem rede');
+        const novo = await gravarCheckin(d);
+        mudarCopia('checkins', (l) => [novo, ...l].sort((a, b) => b.dia.localeCompare(a.dia)));
+        return novo;
+      } catch (e) {
+        if (!semRede(e)) throw e;
+        enfileirar('checkin', dia, d);
+        return { ...d, pendente: true };
+      }
     },
-    async excluirCheckin(id) { await r(sb.from('checkins').delete().eq('id', id)); },
+    async excluirCheckin(id) {
+      if (String(id).startsWith('fila-')) return tirarDaFila('checkin', id.slice(5));
+      await r(sb.from('checkins').delete().eq('id', id));
+      mudarCopia('checkins', (l) => l.filter((c) => c.id !== id));
+    },
     async listarFeedbacksTreino({ resolvidos = false } = {}) {
       let q = sb.from('checkins').select('*, aluno:profiles(id, nome, nome_social, email)');
       q = resolvidos ? q.not('resolvido_em', 'is', null) : q.is('resolvido_em', null);

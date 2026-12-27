@@ -1,5 +1,5 @@
 // Permite instalar o app e abrir rápido. Dados de login nunca são guardados aqui.
-const VERSAO = 'kaisen-v38';
+const VERSAO = 'kaisen-v39';
 const ARQUIVOS = [
   './', 'index.html', 'config.js', 'manifest.webmanifest', 'css/app.css', 'js/app.js', 'js/dados.js', 'js/ui.js', 'js/metricas.js', 'js/gestao.js',
   'img/bg.jpg', 'img/dragon.jpg', 'img/enso.jpg', 'img/torii.jpg', 'img/google.svg',
@@ -27,7 +27,7 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(fetch(req).then((res) => {
       if (res.ok) { const c = res.clone(); caches.open(VERSAO).then((cache) => cache.put(req, c)); }
       return res;
-    }).catch(() => caches.match(req).then((r) => r || caches.match('index.html'))));
+    }).catch(() => caches.match(req).then((r) => r || caches.match(req, { ignoreSearch: true })).then((r) => r || caches.match('index.html'))));
     return;
   }
   if (/fonts\.(googleapis|gstatic)\.com|cdn\.jsdelivr\.net/.test(url.hostname)) {
