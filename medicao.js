@@ -18,6 +18,7 @@
     if (a.matches('.wa-float')) return 'Botão flutuante';
     if (a.closest('#nav')) return 'Menu';
     if (a.closest('.plan')) return 'Quadro do plano';
+    if (a.closest('.escolha')) return 'Popup de escolha';
     if (a.closest('dialog')) return 'Janela de princípio';
     if (a.closest('footer')) return 'Rodapé';
     return 'Conteúdo da página';
@@ -39,11 +40,15 @@
     const a = e.target.closest && e.target.closest('a[href]');
     const nome = a && evento(a);
     if (!nome || !window.umami) return;
+    if (e.defaultPrevented) return; // abriu o popup: conta como "Abriu escolha", não como WhatsApp
     const dados = { local: local(a) };
     const plano = a.closest('.plan');
     if (plano) dados.plano = plano.querySelector('.plan__name').lastChild.textContent.trim();
+    const popup = a.closest('.escolha');
+    if (popup) dados.origem = popup.dataset.origem; // botão que abriu o popup
     window.umami.track(nome, dados);
   };
   document.addEventListener('click', medir);
   document.addEventListener('auxclick', medir);
+  document.addEventListener('escolha-aberta', (e) => { if (window.umami) window.umami.track('Abriu escolha', { origem: e.detail }); });
 })();

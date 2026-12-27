@@ -77,8 +77,51 @@
     if (!dlg) return;
     btn.addEventListener('click', () => openDlg(dlg));
   });
+
+  // "Quero começar" e "Começar jornada": a pessoa escolhe WhatsApp ou call.
+  // O link do botão continua sendo o do WhatsApp, então funciona mesmo sem o popup.
+  const AGENDA = 'https://calendar.google.com/calendar/appointments/schedules/AcZssZ1Zt7Yp1gvCqCTFnmwGPuAed2Khl7eUm5nJ_TJlgj2Ro9smjOmzYj1G4XFvqy9kQxw9m-5RlBDr';
+  const botoes = document.querySelectorAll('a[data-escolha]');
+  if (botoes.length && typeof HTMLDialogElement === 'function') {
+    const pop = document.createElement('dialog');
+    pop.className = 'pdlg escolha';
+    pop.id = 'dlg-escolha';
+    pop.setAttribute('aria-labelledby', 'dlg-escolha-title');
+    pop.innerHTML = `
+      <div class="pdlg__panel">
+        <button type="button" class="pdlg__close" data-close aria-label="Fechar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+        <div class="escolha__body">
+          <h3 class="pdlg__title" id="dlg-escolha-title">Como você prefere começar?</h3>
+          <a class="escolha__op" data-op="whatsapp" target="_blank" rel="noopener" href="#">
+            <svg class="i" aria-hidden="true"><use href="#whatsapp"/></svg>
+            <span><strong>Falar no WhatsApp</strong><small>Me mande uma mensagem e tire suas dúvidas.</small></span>
+          </a>
+          <a class="escolha__op" data-op="agenda" target="_blank" rel="noopener" href="${AGENDA}">
+            <svg class="i" aria-hidden="true"><use href="#agenda"/></svg>
+            <span><strong>Agendar call de 15 min</strong><small>Converse comigo por vídeo, no horário que você escolher.</small></span>
+          </a>
+        </div>
+      </div>`;
+    document.body.appendChild(pop);
+    pop.querySelectorAll('.escolha__op').forEach((a) => a.addEventListener('click', () => pop.close()));
+    botoes.forEach((b) => {
+      b.setAttribute('aria-haspopup', 'dialog');
+      b.addEventListener('click', (e) => {
+        if (e.ctrlKey || e.metaKey || e.shiftKey) return; // abrir em outra aba: segue o link
+        e.preventDefault();
+        pop.dataset.origem = b.dataset.escolha;
+        pop.querySelector('[data-op="whatsapp"]').href = b.href;
+        openDlg(pop);
+        document.dispatchEvent(new CustomEvent('escolha-aberta', { detail: b.dataset.escolha }));
+      });
+    });
+  }
+
   document.querySelectorAll('dialog.pdlg').forEach((dlg) => {
-    dlg.addEventListener('close', () => document.body.classList.remove('dlg-open'));
+    // o popup pode abrir por cima de uma janela de princípio: só libera a rolagem quando todas fecharem
+    dlg.addEventListener('close', () => document.body.classList.toggle('dlg-open', !!document.querySelector('dialog[open]')));
     dlg.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => dlg.close()));
     // fechar ao clicar fora do painel
     dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });

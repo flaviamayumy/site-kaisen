@@ -1181,3 +1181,19 @@ body.dlg-open { overflow: hidden; }
 .plans__fine a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .band__inner--presencial { margin-top: 22px; }
 .band__inner--presencial .btn { display: inline-flex; align-items: center; justify-content: center; gap: .6em; }
+
+/* --- popup "Como você prefere começar?" --- */
+.pdlg.escolha { width: min(480px, 100% - 24px); }
+.escolha__body { padding: 3.6rem clamp(1.1rem, 5vw, 2rem) 1.8rem; display: grid; gap: 12px; }
+.escolha .pdlg__title { font-size: clamp(2rem, 7vw, 2.5rem); color: #fff; margin-bottom: .8rem; }
+.escolha__op {
+  display: flex; align-items: center; gap: 1rem; padding: 1.1rem 1.2rem;
+  border: 1px solid var(--red); border-radius: 10px; background: rgba(212,32,44,.1);
+  transition: background .2s;
+}
+.escolha__op:hover { background: var(--red); }
+.escolha__op:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.escolha__op .i { width: 28px; height: 28px; color: #fff; }
+.escolha__op strong { display: block; font-family: var(--cond); font-weight: 500; font-size: 1.15rem; letter-spacing: .04em; }
+.escolha__op small { display: block; font-size: .92rem; line-height: 1.4; color: #cfcac7; }
+.escolha__op:hover small { color: #fff; }
