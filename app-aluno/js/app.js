@@ -1,10 +1,10 @@
 // KAISEN · Área do aluno — login, área da treinadora e as abas do aluno.
-import { dados, MODO_DEMO, hojeISO, traduzirErro, blocosDe, duplicarRotina, treinoAtual } from './dados.js?v=32';
+import { dados, MODO_DEMO, hojeISO, traduzirErro, blocosDe, duplicarRotina, treinoAtual } from './dados.js?v=33';
 import {
   h, limpar, icone, aviso, confirmar, acao, campo, dataBR, videoYoutube, idYoutube, nomeExibicao, vazio,
   videoPlayer, temVideo, janela, miniaturaVideo, ehArquivoVideo, escolherExercicio, formulario, menuPontos, autocompletar, filtrar, graficoLinha, fotosAmpliaveis, editarFoto, semAcento
-} from './ui.js?v=32';
-import { criarGestao } from './gestao.js?v=32';
+} from './ui.js?v=33';
+import { criarGestao } from './gestao.js?v=33';
 
 const CFG = window.APP_CONFIG || {};
 const app = document.getElementById('app');
@@ -41,6 +41,9 @@ const PERGUNTAS = [
 const ANGULOS = [['frente', 'Frente'], ['lado', 'Lado'], ['lado_braco', 'Lado · braço erguido'], ['costas', 'Costas'], ['costas_braco', 'Costas · braço erguido']];
 const NOME_ANGULO = { ...Object.fromEntries(ANGULOS), outra: 'Outra' };
 const ABAS = [['treinos', 'Treinos', 'dumbbell'], ['checkin', 'Check-in', 'calendar'], ['evolucao', 'Evolução', 'chart'], ['fotos', 'Fotos', 'camera'], ['perfil', 'Perfil', 'user']];
+// Interessado (conta sem plano): só boas-vindas e perfil, até a treinadora tocar em "Tornar aluno". O banco bloqueia o resto.
+const ABAS_INTERESSADO = [['treinos', 'Início', 'home'], ['perfil', 'Perfil', 'user']];
+const abasDoAluno = () => (eu && eu.papel === 'aluno' && interessado() ? ABAS_INTERESSADO : ABAS);
 const ABAS_T = [...ABAS.filter(([a]) => a !== 'perfil' && a !== 'evolucao'), ['anamnese', 'Anamnese', 'clipboard'], ['evolucao', 'Evolução', 'fire'], ['ficha', 'Ficha', 'user']];
 
 const gestao = criarGestao({ pagina, girando, app, render: () => render(), primeiroNome, blocoPlanoAlimentar });
@@ -292,7 +295,7 @@ function navAluno() {
   const atual = (location.hash.slice(2).split('/')[0]) || 'treinos';
   const ativo = atual === 'treino' ? 'treinos' : atual === 'anamnese' ? 'perfil' : atual;
   return h('nav', { class: 'abas', 'aria-label': 'Abas' },
-    ABAS.map(([rota, rotulo, ic]) => h('a', {
+    abasDoAluno().map(([rota, rotulo, ic]) => h('a', {
       href: '#/' + rota, class: 'aba' + (ativo === rota ? ' ativa' : ''), 'aria-current': ativo === rota ? 'page' : false
     }, icone(ic), h('span', null, rotulo))));
 }
@@ -368,9 +371,14 @@ async function render() {
     }
 
     // aluno
+    if (eu.papel === 'aluno' && interessado()) {
+      plano = await dados.meuPlano().catch(() => plano) || plano; // virou aluno? libera sem precisar entrar de novo
+      if (meu !== renderAtual) return;
+      if (interessado() && r0 && !ABAS_INTERESSADO.some(([a]) => a === r0)) { location.replace('#/treinos'); return; }
+    }
     if (r0 === 'treino' && r1) return telaTreinoDoAluno(r1);
     if (r0 === 'anamnese') return await abrirAba(pagina({ titulo: 'Anamnese', voltar: '#/perfil' }), 'anamnese', eu, false);
-    const aba = ABAS.some(([a]) => a === r0) ? r0 : 'treinos';
+    const aba = abasDoAluno().some(([a]) => a === r0) ? r0 : 'treinos';
     const titulos = { treinos: primeiroNome(eu) ? `Olá, ${primeiroNome(eu)}!` : 'Seus treinos', checkin: 'Check-in', evolucao: 'Sua evolução', fotos: 'Antes e depois', perfil: 'Seu perfil' };
     const main = pagina({ titulo: titulos[aba], nav: true });
     await abrirAba(main, aba, eu, false);
@@ -705,12 +713,13 @@ function telaExAluno() {
   h('a', { class: 'cartao alerta-cartao', href: '#/evolucao' }, icone('chart'), h('span', null, h('strong', null, 'Ver minha evolução'), h('small', null, 'Cargas, medidas e feedbacks')))];
 }
 function cartaoInteressado() {
-  return h('div', { class: 'cartao' }, h('h2', null, 'Sua conta está pronta'),
-    h('p', null, 'Você ainda não tem um plano ativo. Escolha o seu e a Flávia monta o treino por aqui.'),
+  return [h('div', { class: 'cartao' }, h('h2', null, 'Sua conta está pronta'),
+    h('p', null, 'Você ainda não tem um plano ativo. Escolha o seu e a Flávia monta o treino por aqui. Treinos, check-in, evolução e fotos abrem assim que ela liberar o seu acesso.'),
     h('div', { class: 'linha-botoes' },
       h('a', { class: 'btn', href: `${SITE}/planos.html`, target: '_blank', rel: 'noopener' }, 'Ver planos'),
-      h('a', { class: 'btn secundario', target: '_blank', rel: 'noopener', href: linkFlavia('Oi, Flávia! Criei a minha conta no app e quero começar.') }, icone('chat', 16), ' Falar com a Flávia')),
-    h('small', { class: 'muted' }, `Já é aluno? Avise a Flávia que você entrou com ${eu.email}.`));
+      h('a', { class: 'btn secundario', target: '_blank', rel: 'noopener', href: linkFlavia('Oi, Flávia! Criei a minha conta no app e quero começar.') }, icone('chat', 16), ' Falar com a Flávia'))),
+  h('a', { class: 'cartao alerta-cartao', target: '_blank', rel: 'noopener', href: linkFlavia(`Oi, Flávia! Já sou aluno(a) e entrei no app com o e-mail ${eu.email}. Pode liberar o meu acesso?`) }, icone('chat'),
+    h('span', null, h('strong', null, 'Já treina com a Flávia?'), h('small', null, `Você entrou com ${eu.email}, que não está no cadastro dela. Toque para avisar.`)))];
 }
 const cobravel = () => !!(plano && plano.vencimento && NOMES_PLANO[plano.plano] && !interessado() && !exAluno());
 // Perto do fim do plano, aparece também na tela de treinos
@@ -780,6 +789,11 @@ function blocoPlanoAlimentar(alunoId) {
 }
 
 async function abaTreinos(el, aluno, souT, sub) {
+  if (!souT && eu.papel === 'aluno' && interessado()) {
+    return limpar(el, cartaoInteressado(),
+      !aluno.nome || !aluno.telefone ? h('a', { class: 'cartao alerta-cartao', href: '#/perfil' }, icone('user'),
+        h('span', null, h('strong', null, 'Complete seu perfil'), h('small', null, 'Confira seu nome, pronomes e WhatsApp.'))) : null);
+  }
   const [treinos, anamnese] = await Promise.all([dados.listarTreinos(aluno.id), souT ? null : dados.situacaoAnamnese(aluno.id)]);
   if (!souT && exAluno()) return limpar(el, telaExAluno());
   if (!souT) {
@@ -795,7 +809,6 @@ async function abaTreinos(el, aluno, souT, sub) {
     const aero = h('div', { class: 'aero-aluno' });
     const alimentar = h('div', { class: 'aero-aluno' });
     limpar(el,
-      interessado() ? cartaoInteressado() : null,
       avisoPlano(),
       !aluno.nome || (!anamnese && !aluno.telefone) ? h('a', { class: 'cartao alerta-cartao', href: '#/perfil' }, icone('user'),
         h('span', null, h('strong', null, 'Complete seu perfil'), h('small', null, 'Confira seu nome, pronomes e WhatsApp.'))) : null,
@@ -809,7 +822,7 @@ async function abaTreinos(el, aluno, souT, sub) {
         h('div', { class: 'lista grade-larga' }, g.treinos.map((t) => h('a', { class: 'cartao treino-aluno', href: `#/treino/${t.id}` },
           h('div', null, h('strong', null, t.nome), h('small', null, `${t.itens.length} exercício(s)`)),
           h('span', { class: 'play', 'aria-hidden': 'true' }, icone('play', 20)))))])
-        : interessado() ? null : vazio('Sua treinadora ainda está montando seus treinos. Eles aparecem aqui assim que ficarem prontos.'),
+        : vazio('Sua treinadora ainda está montando seus treinos. Eles aparecem aqui assim que ficarem prontos.'),
       aero, alimentar);
     painelAerobico(aero, aluno, false).catch(() => {});
     planoAlimentarDoAluno(alimentar, aluno).catch(() => {});
@@ -1818,7 +1831,7 @@ async function abaPerfil(el, aluno) {
         campo('Nome social', social, 'Se preenchido, é como você aparece no app.'),
         campo('Pronomes', pron), campo('WhatsApp', tel, 'Para a sua treinadora falar com você.')), listaPron,
       salvar),
-    h('a', { class: 'cartao alerta-cartao', href: '#/anamnese' }, icone('clipboard'),
+    eu.papel === 'aluno' && interessado() ? null : h('a', { class: 'cartao alerta-cartao', href: '#/anamnese' }, icone('clipboard'),
       h('span', null, h('strong', null, 'Anamnese'), h('small', null, situacao))),
     eu.papel === 'aluno' ? cartaoNotificacoes() : null, senha,
     h('a', { class: 'link', href: '../privacidade.html', target: '_blank', rel: 'noopener' }, 'Privacidade e seus dados'));
