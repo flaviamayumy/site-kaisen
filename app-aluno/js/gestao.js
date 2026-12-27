@@ -1,10 +1,10 @@
 // Gestão de alunos (só a treinadora): lista, ficha, pagamentos, saídas e painel.
-import { dados, hojeISO, traduzirErro } from './dados.js?v=30';
-import { h, limpar, icone, aviso, confirmar, acao, campo, dataBR, nomeExibicao, vazio, formulario, menuPontos, semAcento } from './ui.js?v=30';
+import { dados, hojeISO, traduzirErro } from './dados.js?v=31';
+import { h, limpar, icone, aviso, confirmar, acao, campo, dataBR, nomeExibicao, vazio, formulario, menuPontos, semAcento } from './ui.js?v=31';
 import {
   MESES_PLANO, NOMES_MES, REGRAS, diasEntre, somarDias, somarMeses, ativo, passagens, valorMensal, valorHora, mesesDeCasa,
   vencimentoSugerido, proximoDepoisDePagar, calcular, alertas, permuta
-} from './metricas.js?v=30';
+} from './metricas.js?v=31';
 
 const OBJETIVOS = ['Emagrecimento', 'Hipertrofia', 'Força', 'Saúde e mobilidade', 'Performance esportiva', 'Reabilitação', 'Outro'];
 const CANAIS = ['Indicação', 'Instagram', 'Academia', 'Google', 'Site', 'Profissional de saúde', 'Outro'];
