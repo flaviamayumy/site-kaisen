@@ -1,10 +1,10 @@
 // KAISEN · Área do aluno — login, área da treinadora e as abas do aluno.
-import { dados, MODO_DEMO, hojeISO, traduzirErro, blocosDe, duplicarRotina, treinoAtual } from './dados.js?v=34';
+import { dados, MODO_DEMO, hojeISO, traduzirErro, blocosDe, duplicarRotina, treinoAtual } from './dados.js?v=35';
 import {
   h, limpar, icone, aviso, confirmar, acao, campo, dataBR, videoYoutube, idYoutube, nomeExibicao, vazio,
   videoPlayer, temVideo, janela, miniaturaVideo, ehArquivoVideo, escolherExercicio, formulario, menuPontos, autocompletar, filtrar, graficoLinha, fotosAmpliaveis, editarFoto, semAcento
-} from './ui.js?v=34';
-import { criarGestao } from './gestao.js?v=34';
+} from './ui.js?v=35';
+import { criarGestao } from './gestao.js?v=35';
 
 const CFG = window.APP_CONFIG || {};
 const app = document.getElementById('app');
@@ -429,7 +429,10 @@ async function estadoNotificacoes() {
   try {
     const reg = await navigator.serviceWorker.ready;
     const sub = await reg.pushManager.getSubscription();
-    return sub && Notification.permission === 'granted' ? 'ativo' : 'inativo';
+    if (!(sub && Notification.permission === 'granted')) return 'inativo';
+    // garante que este aparelho está gravado no servidor (se a gravação tinha falhado antes, refaz agora)
+    try { await dados.salvarInscricaoPush(sub); } catch (e) { /* tenta de novo na próxima vez */ }
+    return 'ativo';
   } catch (e) { return 'inativo'; }
 }
 
