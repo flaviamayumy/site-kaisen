@@ -127,3 +127,16 @@
     dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
   });
 })();
+
+// Links para uma pergunta frequente (ex.: #cancelamento): abre a resposta e rola até ela
+(() => {
+  const abrir = (hash) => {
+    const alvo = hash.length > 1 && document.getElementById(hash.slice(1));
+    if (!alvo || alvo.tagName !== 'DETAILS') return;
+    alvo.open = true;
+    alvo.scrollIntoView();
+  };
+  document.querySelectorAll('a[href^="#"]').forEach((a) => a.addEventListener('click', () => abrir(a.getAttribute('href'))));
+  window.addEventListener('hashchange', () => abrir(location.hash));
+  abrir(location.hash);
+})();
